@@ -20,8 +20,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hugokit_rs::publish::github::{
-    git_with_token, github_api, keychain_delete, keychain_load, keychain_store, load_github_token, poll_device_token, poll_workflow_run_for, start_device_flow,
-    KEYCHAIN_ACCOUNT,
+    detect_github_ssh_identity, git_with_token, github_api, keychain_delete, keychain_load, keychain_store, load_github_token, poll_device_token,
+    poll_workflow_run_for, start_device_flow, start_device_flow_with, KEYCHAIN_ACCOUNT,
 };
 use hugokit_rs::publish::manifest::SyncManifest;
 use hugokit_rs::publish::sftp::{publish_with_transport, test_connection, HostTarget, Protocol, SystemTransport, Transport};
@@ -221,6 +221,35 @@ fn keychain_round_trips_the_github_token() {
     assert_eq!(keychain_load(account).unwrap(), None);
 }
 
+/// The device-code leg of the sign-in, against the real github.com: a placeholder Client ID
+/// must come back as an error that names the problem (unregistered Client ID), never as a
+/// half-empty DeviceCode that would show a blank user code in Settings.
+#[test]
+#[ignore = "live: posts to the real github.com /login/device/code with a placeholder client id"]
+fn real_github_device_endpoint_reports_an_unknown_client_id() {
+    let err = start_device_flow_with("00000000000000000000").unwrap_err().to_string();
+    println!("github.com answered: {err}");
+    assert!(err.contains("HTTP 404") && err.contains("Not Found"), "unexpected reply: {err}");
+    assert!(err.contains("does not recognise this Client ID"), "message is not actionable: {err}");
+}
+
+/// The "use the SSH key already on this Mac" sign-in path, against the real github.com: the
+/// key GitHub accepts is found and its greeting names the account. No token involved.
+#[test]
+#[ignore = "live: probes this Mac's ~/.ssh keys against github.com"]
+fn real_ssh_key_on_this_mac_identifies_a_github_account() {
+    match detect_github_ssh_identity() {
+        Some(id) => {
+            println!("ssh key {} authenticates to github.com as {}", id.key_path, id.login);
+            assert!(!id.login.is_empty());
+            if let Ok(want) = env::var("HUGOKIT_LIVE_GITHUB_LOGIN") {
+                assert_eq!(id.login, want, "SSH key belongs to a different account than expected");
+            }
+        }
+        None => println!("SKIPPED: no SSH key in ~/.ssh is registered with github.com"),
+    }
+}
+
 /// The one live check that cannot run unattended: GitHub only issues a device code to a
 /// registered OAuth App, and a human must approve the code in a browser.
 ///
@@ -319,4 +348,80 @@ fn real_git_push_sends_the_token_to_an_authenticated_server() {
     assert!(tree.contains(".github/workflows/hugo-deploy.yml"), "workflow missing from pushed tree: {tree}");
     assert!(tree.contains("content/index.md"), "content missing from pushed tree: {tree}");
     println!("authenticated push landed {head} on the loopback git server");
+}
+
+/// The whole GitHub Pages path, unattended, against a real repository on github.com: an SSH
+/// key this Mac owns pushes a freshly prepared site (origin, .gitignore, baseURL, deploy
+/// workflow, commit) with no token at all, then the workflow run that push started is read
+/// back through the real Actions API. The publish verdict must agree with the run conclusion.
+///
+///   HUGOKIT_LIVE_SSH_REPO=owner/name \
+///     cargo test --test live_hosts -- --ignored real_ssh_push_publishes_a_site_on_github --nocapture
+#[test]
+#[ignore = "live: pushes a real commit to HUGOKIT_LIVE_SSH_REPO on github.com with this Mac's SSH key"]
+fn real_ssh_push_publishes_a_site_on_github() {
+    use hugokit_rs::publish::github::{prepare_and_publish_github_pages, GitHubPagesTarget, GitHubStrategy, WORKFLOW_PATH};
+    let repo = required("HUGOKIT_LIVE_SSH_REPO");
+    let id = detect_github_ssh_identity().expect("no SSH key on this Mac authenticates to github.com");
+    let owner = repo.split('/').next().unwrap_or("").to_string();
+    let name = repo.split('/').nth(1).unwrap_or("").to_string();
+    assert_eq!(owner, id.login, "the SSH key belongs to {}, not to {repo}", id.login);
+
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    // Like a real user with an existing repository: start from a clone, not an unrelated
+    // history, or the push is rejected non-fast-forward.
+    let clone = std::process::Command::new("git")
+        .env("GIT_SSH_COMMAND", format!("ssh -i {} -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new", id.key_path))
+        .args(["clone", "-q", &format!("git@github.com:{repo}.git"), root.to_str().unwrap()])
+        .output()
+        .expect("git clone over the detected SSH key");
+    assert!(clone.status.success(), "clone {repo}: {}", String::from_utf8_lossy(&clone.stderr));
+    write(root, "hugo.toml", "title = \"HugoKit RS live publish\"\n");
+    write(root, "content/_index.md", "---\ntitle: Home\n---\nPushed by HugoKit RS from a real Mac.\n");
+    write(root, "layouts/index.html", "<!doctype html><title>{{ .Site.Title }}</title><h1>{{ .Title }}</h1>\n");
+    let target = GitHubPagesTarget {
+        repo: repo.clone(),
+        branch: "main".into(),
+        strategy: GitHubStrategy::GitHubActions,
+        base_url: format!("https://{owner}.github.io/{name}/"),
+    };
+
+    let res = prepare_and_publish_github_pages(root, &target, None).expect("prepare + publish");
+    for s in &res.steps {
+        println!("step: {s}");
+    }
+    println!("verdict: ok={} message={} live_ok={:?}", res.ok, res.message, res.live_ok);
+    let pushed = res.steps.iter().any(|s| s == "Pushed to main");
+    assert!(pushed, "the push never landed: {:?}", res.steps);
+
+    let git = |args: &[&str]| -> String {
+        let out = std::process::Command::new("git").current_dir(root).args(args).output().unwrap();
+        assert!(out.status.success(), "git {:?}: {}", args, String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let head = git(&["rev-parse", "HEAD"]);
+    let remote = git(&["ls-remote", "origin", "refs/heads/main"]);
+    assert!(remote.starts_with(&head), "remote main is not our commit: {remote} vs {head}");
+    let tree = git(&["ls-tree", "-r", "--name-only", "HEAD"]);
+    for want in [WORKFLOW_PATH, ".gitignore", "hugo.toml"] {
+        assert!(tree.contains(want), "{want} missing from the pushed commit: {tree}");
+    }
+    let workflow = git(&["show", &format!("HEAD:{WORKFLOW_PATH}")]);
+    assert!(workflow.contains("Managed by HugoKit RS") && workflow.contains("actions/deploy-pages"), "pushed workflow is not ours: {workflow}");
+
+    // What GitHub itself recorded for that commit: the run must exist and be completed, and
+    // the app's verdict must match its conclusion instead of claiming success blindly.
+    let runs = github_api("GET", &format!("/repos/{repo}/actions/workflows/hugo-deploy.yml/runs?head_sha={head}"), "").expect("Actions API");
+    let run = &runs["workflow_runs"][0];
+    let run_status = run["status"].as_str().unwrap_or("");
+    let conclusion = run["conclusion"].as_str().unwrap_or("");
+    println!("github actions run id={} status={run_status} conclusion={conclusion}", run["id"]);
+    assert!(run["id"].as_u64().is_some(), "github started no workflow run for {head}: {runs}");
+    assert_eq!(run["head_sha"], head.as_str());
+    let expected_ok = conclusion == "success";
+    assert_eq!(res.ok, expected_ok, "app said ok={} but GitHub concluded {conclusion}: {}", res.ok, res.message);
+    let config = fs::read_to_string(root.join(".git/config")).unwrap();
+    assert!(config.contains(&format!("git@github.com:{repo}.git")), "origin is not the SSH remote: {config}");
+    println!("real SSH push of {head} to {repo}: Actions concluded {conclusion}");
 }

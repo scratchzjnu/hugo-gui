@@ -74,6 +74,32 @@ grep -q "commands::github_sign_in_with_token" "$ROOT/src-tauri/src/app/mod.rs" \
   && grep -q "github-token-signin" "$ROOT/ui/src/main.ts"
 check $? "personal access token sign-in: command registered, verified via GET /user, wired in Settings"
 
+step "3e/5 GitHub Pages target setup is actually reached"
+# L12 (from two real defects): a `pub fn` covered by tests proves nothing about the product
+# if nothing calls it — `prepare_github_target` wrote the managed workflow, set baseURL and
+# enabled Pages, yet no command ever invoked it, so the Actions strategy pushed a repo with
+# no workflow and `git push origin` with no origin. And `run_capture` spawned children
+# without piped stdio, so wait_with_output() returned empty buffers: `git status --porcelain`
+# always looked clean (nothing was ever committed) and sftp/curl error text was lost.
+grep -q "github::prepare_and_publish_github_pages(" "$ROOT/src-tauri/src/app/commands.rs" \
+  && grep -q "pub fn github_prepare_target" "$ROOT/src-tauri/src/app/commands.rs" \
+  && grep -q "commands::github_prepare_target" "$ROOT/src-tauri/src/app/mod.rs" \
+  && grep -q 'call("github_prepare_target"' "$ROOT/ui/src/main.ts" \
+  && grep -q "data-prepare-target" "$ROOT/ui/src/main.ts" \
+  && grep -q "Stdio::piped()" "$ROOT/src-tauri/src/publish/cancel.rs" \
+  && grep -q 'build_type\\":\\"workflow' "$ROOT/src-tauri/src/publish/github.rs"
+check $? "pages target: prepare runs before publish, Set Up command wired in UI, run_capture pipes its child, workflow build type sent without a source"
+
+step "3f/5 device sign-in survives a dropped connection, SSH publish still polls the run"
+# A live sign-in died on a transient curl error while the device code was still valid, and
+# the SSH-only publish path skipped the Actions poll so a failed run was reported "Published".
+grep -q "is_transient_poll_failure(&e) => return Ok(None)" "$ROOT/src-tauri/src/publish/github.rs" \
+  && grep -q "GitHub sign-in expired" "$ROOT/ui/src/main.ts" \
+  && grep -q "Date.now() + (Number(device.expires_in) || 900) \* 1000" "$ROOT/ui/src/main.ts" \
+  && grep -q "pushed_authenticated = token.is_some() || detect_github_ssh_identity().is_some()" "$ROOT/src-tauri/src/publish/github.rs" \
+  && grep -q "GitHub Pages is still off" "$ROOT/src-tauri/src/publish/github.rs"
+check $? "transient poll failures stay pending, the UI stops at expires_in, SSH pushes poll the workflow run"
+
 step "4/5 release build"
 (cd "$ROOT/src-tauri" && cargo build --release 2>&1 | tail -1)
 check $? "cargo build --release"

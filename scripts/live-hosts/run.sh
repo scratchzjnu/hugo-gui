@@ -9,10 +9,13 @@
 #   /tmp/hugokit-live-venv/bin/pip install paramiko pyftpdlib pyopenssl
 #
 # Runs: real SFTP publish, real FTPS publish (incl. a 53-file batch), a real git push over
-# HTTP against an authenticating git-http-backend, real api.github.com Actions run polling,
-# and a real login-Keychain round trip (throwaway account name).
+# HTTP against an authenticating git-http-backend, the real github.com device-code endpoint
+# (placeholder client id -> actionable "unknown Client ID" error), real api.github.com Actions
+# run polling, and a real login-Keychain round trip (throwaway account name).
 # The device-flow authorization test is skipped here: it needs a registered GitHub OAuth
 # App and a human approving the code (run it separately, see tests/live_hosts.rs).
+# `real_ssh_push_publishes_a_site_on_github` is skipped too: it pushes a real commit to a
+# real repository on github.com (HUGOKIT_LIVE_SSH_REPO=owner/name, run it separately).
 #
 # Also needs: ssh-keygen, openssl, curl, cargo. The test uses the app's own sftp/curl paths;
 # nothing in ~/.ssh is read or written (HUGOKIT_KNOWN_HOSTS points at a temp file).
@@ -78,4 +81,4 @@ HUGOKIT_LIVE_FTPS_DISK="$TMP/ftps-root" HUGOKIT_LIVE_FTPS_REMOTE=/www \
 HUGOKIT_LIVE_GIT_PORT="$GIT_PORT" HUGOKIT_LIVE_GIT_ROOT="$TMP/git-root" \
 HUGOKIT_LIVE_GIT_TOKEN="$GIT_TOKEN" HUGOKIT_LIVE_GIT_LOG="$TMP/git-auth.log" \
 CURL_CA_BUNDLE="$TMP/cert.pem" \
-cargo test --test live_hosts -- --ignored --nocapture --skip github_device_flow_authorizes_a_real_account "$@"
+cargo test --test live_hosts -- --ignored --nocapture --skip github_device_flow_authorizes_a_real_account --skip real_ssh_push_publishes_a_site_on_github "$@"

@@ -647,6 +647,19 @@ pub fn remove_target(state: St<'_>, site_id: String, target_id: String) -> Resul
     Ok(())
 }
 
+/// Set a GitHub Pages target up without publishing: git init/origin, .gitignore, baseURL,
+/// the managed workflow file, and GitHub Pages switched on when signed in. Returns what
+/// was changed so the UI can show it.
+#[tauri::command]
+pub fn github_prepare_target(state: St<'_>, site_id: String, target_id: String) -> Result<Vec<String>, String> {
+    let root = state.site_root(&site_id).ok_or("site not found")?;
+    let settings = state.site_settings(&site_id);
+    let target = settings.targets.iter().find(|t| t.id == target_id).ok_or("target not found")?.clone();
+    let TargetKind::GitHubPages(g) = &target.kind else { return Err("not a GitHub Pages target".into()) };
+    let token = github::load_github_token().map_err(err)?;
+    github::prepare_github_target(&root, g, token.as_deref()).map_err(err)
+}
+
 #[tauri::command]
 pub fn test_target_connection(target: PublishTarget, password: Option<String>) -> Result<String, String> {
     match &target.kind {
@@ -672,7 +685,9 @@ fn publish_one(state: &AppState, site_id: &str, target_id: &str, password: Optio
     match &target.kind {
         TargetKind::GitHubPages(g) => {
             let token = github::load_github_token().map_err(err)?;
-            let result = github::publish_github_pages(&root, g, token.as_deref()).map_err(err)?;
+            // Prepare first: git init/origin, .gitignore, baseURL, the managed workflow and
+            // Pages itself. Without it the Actions strategy pushed a repo with no workflow.
+            let result = github::prepare_and_publish_github_pages(&root, g, token.as_deref()).map_err(err)?;
             Ok(json!({ "stage": "done", "result": result }))
         }
         TargetKind::Host(h) => {
@@ -849,7 +864,15 @@ pub fn github_account_status(state: St<'_>) -> Result<Value, String> {
             // look like a signed-out account.
             Err(e) => Ok(json!({ "signed_in": true, "login": Value::Null, "name": Value::Null, "client_id_set": client_id_set, "account_error": e.to_string() })),
         },
-        None => Ok(json!({ "signed_in": false, "login": Value::Null, "name": Value::Null, "client_id_set": client_id_set })),
+        None => {
+            // No token yet: an SSH key registered with GitHub still lets publish push over
+            // SSH (`git@github.com:…`). Report it so Settings can say so.
+            let ssh = github::detect_github_ssh_identity();
+            Ok(json!({
+                "signed_in": false, "login": Value::Null, "name": Value::Null, "client_id_set": client_id_set,
+                "ssh": ssh.map(|i| json!({ "login": i.login, "key_path": i.key_path })),
+            }))
+        }
     }
 }
 

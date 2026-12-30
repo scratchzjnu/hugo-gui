@@ -58,10 +58,19 @@ fn unregister(pid: u32) {
 }
 
 /// Spawn and wait for a child while keeping it in the cancellation registry.
+///
+/// The child's stdout/stderr must be piped here, not left to the caller: `spawn()` alone
+/// inherits the parent's stdio, and `wait_with_output()` on an un-piped child reports empty
+/// stdout/stderr. Every caller (`git status --porcelain`, `git rev-parse HEAD`, sftp/curl
+/// error text) reads those buffers, so forgetting this silently turned every captured
+/// output into "" — the publish path believed there was nothing to commit, and error
+/// messages lost curl's/sftp's explanation. stdin is /dev/null so no child can prompt.
 pub fn run_capture(cmd: &mut Command) -> io::Result<Output> {
+    use std::process::Stdio;
     if is_cancelled() {
         return Err(io::Error::new(io::ErrorKind::Interrupted, "publish cancelled"));
     }
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let child = cmd.spawn()?;
     let pid = child.id();
     register(pid);
@@ -105,6 +114,23 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(3), "cancellation must not wait for the child's own timeout");
         reset();
         assert!(!is_cancelled());
+    }
+
+    #[test]
+    fn run_capture_pipes_stdout_and_stderr() {
+        // Regression: `spawn()` without piped stdio inherits the parent's fds and
+        // `wait_with_output()` then returns empty buffers. Every caller reads stdout
+        // (`git status --porcelain`, `git rev-parse HEAD`) or stderr (sftp/curl errors);
+        // the bug made publish think there was nothing to commit and blanked error text.
+        let _g = serial();
+        reset();
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "echo out-line; echo err-line >&2"]);
+        let out = run_capture(&mut cmd).unwrap();
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "out-line");
+        assert_eq!(String::from_utf8_lossy(&out.stderr).trim(), "err-line");
+        reset();
     }
 
     #[test]

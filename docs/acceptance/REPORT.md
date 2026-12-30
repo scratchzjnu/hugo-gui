@@ -8,8 +8,8 @@
 
 | 检查 | 命令 | 结果 |
 | --- | --- | --- |
-| 单元测试 | `cd src-tauri && cargo test --lib` | 128 passed, 0 failed, 6 ignored（6 个 `#[ignore]` 手动测试全部已在本机跑通：真实 `.pkg` 解包、Dart Sass 联网下载安装、Dart Sass 装到系统 Hugo 旁、真实 GitHub OAuth 两端点 404 探测（设备码 + 轮询腿）、真实通知横幅） |
-| 实机联外/联远端测试（opt-in） | `HUGOKIT_LIVE_PYTHON=<venv python> scripts/live-hosts/run.sh`（即 `cargo test --test live_hosts -- --ignored`）；另有 `cargo test --lib publish::github::tests::real_github -- --ignored`（真实 OAuth 两端点） | 5 passed：真实 SFTP 服务器增量发布、真实显式 TLS FTP 服务器增量发布（含 53 文件分批）、真实 `git-http-backend` + Basic 认证下的带令牌 `git push`（第九轮新增）、真实 `api.github.com` Actions run 轮询（可选 `HUGOKIT_LIVE_GITHUB_TOKEN`，匿名 IP 配额耗尽时明示 SKIPPED 而非假绿）、真实登录钥匙串 token 往返；第 6 个 `github_device_flow_authorizes_a_real_account` 保留为人工验收（见 §4） |
+| 单元测试 | `cd src-tauri && cargo test --lib` | 144 passed, 0 failed, 6 ignored（6 个 `#[ignore]` 手动测试全部已在本机跑通：真实 `.pkg` 解包、Dart Sass 联网下载安装、Dart Sass 装到系统 Hugo 旁、真实 GitHub OAuth 两端点 404 探测（设备码 + 轮询腿）、真实通知横幅） |
+| 实机联外/联远端测试（opt-in） | `HUGOKIT_LIVE_PYTHON=<venv python> scripts/live-hosts/run.sh`（即 `cargo test --test live_hosts -- --ignored`）；另有 `cargo test --lib publish::github::tests::real_github -- --ignored`（真实 OAuth 两端点） | 7 passed：真实 SFTP 服务器增量发布、真实显式 TLS FTP 服务器增量发布（含 53 文件分批）、真实 `git-http-backend` + Basic 认证下的带令牌 `git push`（第九轮新增）、真实 `api.github.com` Actions run 轮询（可选 `HUGOKIT_LIVE_GITHUB_TOKEN`，匿名 IP 配额耗尽时明示 SKIPPED 而非假绿）、真实登录钥匙串 token 往返；另有真实仓库联测 `real_ssh_push_publishes_a_site_on_github`（需 `HUGOKIT_LIVE_SSH_REPO=owner/name`，本轮对 `scratchzjnu/hugo-gui` 实跑通过，默认不由 run.sh 运行）与第 8 个 `github_device_flow_authorizes_a_real_account`（人工批准设备码，见 §4） |
 | 集成测试（真实 Hugo） | `cargo test --test integration` | 4 passed（探测、Starter 建站并构建、隔离 Check 评分、Server 起停 + HTTP 探活） |
 | 资源回归测试 | `cargo test --test tray_icon_decode` | 1 passed（内嵌托盘 PNG 解码为 22×22 RGBA） |
 | Lint | `cargo clippy --all-targets` | 0 warning |
@@ -17,7 +17,7 @@
 | 前端产物 | `npm run build` | `ui/dist` 生成（JS ≈ 92.9 KB，CSS ≈ 9.8 KB） |
 | 前端单测 | `cd ui && npm test` | 12 passed（`tests/complete.test.mjs` 9：`[[` 页面链接、`{{` 站点短代码/内置短代码/模板片段、短代码参数提示、relref 归一化、接受与光标位；`tests/drop.test.mjs` 3：拖放坐标换算、光标范围换算、按落点插入） |
 
-单测分布（2026-12-30 第十轮补充后，共 134 = 128 passed + 6 ignored）：app 20（platform 5 含 1 ignored / update 5 / urlscheme 5 / reference 2 / diagnostics 1 / qr 2）、check 18（fixes 12 / health 6）、config 6、content 21（frontmatter 4 / media 4 / pages 13 含 op_tests 5）、domain 11（paths 2 / site 3 / snapshot 4 / starter 2）、hugo 22（command 4 / detect 3 / install 11 含 2 ignored / log 2 / server 2）、publish 36（cancel 2 / github 20 含 2 ignored / manifest 4 / sftp 8 / tests 2）；另 `tests/live_hosts.rs` 6 个 `#[ignore]` 实机测试（5 个经 run.sh 自动执行通过）。
+单测分布（2026-12-30 第十一轮补充后，共 150 = 144 passed + 6 ignored）：app 20（platform 5 含 1 ignored / update 5 / urlscheme 5 / reference 2 / diagnostics 1 / qr 2）、check 18（fixes 12 / health 6）、config 6、content 21（frontmatter 4 / media 4 / pages 13 含 op_tests 5）、domain 11（paths 2 / site 3 / snapshot 4 / starter 2）、hugo 22（command 4 / detect 3 / install 11 含 2 ignored / log 2 / server 2）、publish 52（cancel 3 / github 35 含 2 ignored / manifest 4 / sftp 8 / tests 2）；另 `tests/live_hosts.rs` 9 个 `#[ignore]` 实机测试（7 个经 run.sh 自动执行通过，1 个真实仓库联测与环境变量运行通过，1 个设备码授权等人工批准）。
 
 逐条功能对照见 `docs/acceptance/PARITY.md`（F01–F12 每条目 → 代码位置 + 守护测试）。
 
@@ -205,6 +205,35 @@ Stop hook 仍指向「真实账号授权未验」，而用户卡在注册 OAuth 
 
 此时真实凭据（无论是设备码批准还是 PAT）到手后，链路已经是验证过的：`GET /user` 取登录名 → Keychain → `git_with_token`（第九轮真 git 服务端实测）→ workflow 轮询（真 api.github.com 实测）。
 
+### 2.11 第十一轮：真实 github.com 仓库的推送与 Actions 实跑；workflow 模板与设备码轮询的两处真实缺陷
+
+用户给了本机 SSH 私钥（`~/.ssh/id_rsa_github` 认证为 GitHub 账号 `scratchzjnu`）与空仓库 `scratchzjnu/hugo-gui`，并指出「直接获取系统中的 github 私钥，也可以作为一种更新方式」。本轮把「设置 Pages 目标 → 写 workflow → 推送 → 轮询真实 Actions run」整条链路在真实 github.com 上跑通，沿途四个缺陷全部有实测证据。
+
+| 改动 | 说明 |
+| --- | --- |
+| SSH 密钥身份 | `SshIdentity { key_path, login }`、`detect_github_ssh_identity()`：只认 `~/.ssh` 里含 `PRIVATE KEY` 的文件（github 命名优先），逐个 `ssh -i key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new -T git@github.com`，只有输出含 `successfully authenticated` 且 `Hi <login>!` 才算身份。`cfg(test)` 默认隔离（`/nonexistent-hugokit-ssh-home` / `HUGOKIT_SSH_HOME`）；`github_account_status` 未登录时返回 `ssh: {login, key_path}`，设置页文案「No token yet, but the SSH key … is registered to GitHub account **…**」 |
+| SSH 免 token 发布 | `prepare_github_target`：无 token 且探测到 SSH 身份 → origin `git@github.com:<repo>.git`，actions 记 `SSH key … authenticates to GitHub as …`；SSH-only 额外如实说明「GitHub Pages is still off: with no token HugoKit cannot call the Pages API…」。`git_with_token` 无 token 时设 `GIT_SSH_COMMAND` 指向被 GitHub 接受的那把 key |
+| prepare 真正被调用 | 缺陷：`prepare_github_target` 是 `pub fn` 且有 4 个单测，但**没有任何产品调用点**——点 Publish 不写 workflow、不设 origin/baseURL/.gitignore。修：`prepare_and_publish_github_pages`（先 prepare 再 publish 合并 steps），`commands::publish_target` 改走它；新增命令 `github_prepare_target`、UI 目标行 `Set Up Pages`（`data-prepare-target`）与 `doPrepareTarget` 模态 |
+| `run_capture` 管道 | 缺陷：`cancel::run_capture` 启动子进程未设 stdio，`wait_with_output()` 永远返回空缓冲区——`git status --porcelain` 恒为空（**publish 从不产生提交**）、sftp/curl 失败文本为空。修：`stdin(null)` + `stdout/stderr(Stdio::piped())`，回归 `run_capture_pipes_stdout_and_stderr` |
+| SSH-only 也轮询 run | `pushed_authenticated = token.is_some() || detect_github_ssh_identity().is_some()`，无 token 用匿名 API 读公共仓库的 run；`run_status == "no run found"` 返回 `ok=false` 的明确消息而非「Published」 |
+| workflow 模板两处实测缺陷 | ① `on.push.branches: ["${{ github.event.repository.default_branch }}"]` 是非法表达式（branches 只接受字面量）：GitHub 接受 push、创建 run、`jobs total_count=0` 立即 `failure`（真实 run 52756842457）。改为字面量 `branch`（`workflow_yaml(version, opts, branch)`，空则 `main`）。② Starter 站点是 SCSS，非 extended 的 Linux hugo 编译不了；`<0.170` 改下 `hugo_extended_<v>_linux-amd64.deb`，`>=0.170` 下普通包（`hugo_has_extended`） |
+| push 错误提示 | `with_push_hint` 增加 `! [rejected] … fetch first` → 「the repository … already has commits this folder does not — clone it fresh (or pull) and publish again」 |
+| 设备码轮询抗抖动 | 缺陷：真实设备码授权（Client ID `Ov23li…`，user code `F4BB-C161`）在第 266 秒因一次 curl 28 超时 + HTTP/2 framing 错误 + 代理 CONNECT 502 被整次放弃，Keychain 无 token，而授权码仍有效。修：`is_transient_poll_failure`（curl 传输错误、5xx、429 → `Ok(None)` 保持 pending），只有 OAuth `error`（`expired_token`/`access_denied`/…）才终止；UI 给 `S.githubAuth` 加 `deadline = Date.now() + expires_in*1000`，到期 toast「GitHub sign-in expired — start again for a new code」并停轮询 |
+
+**真实仓库实跑**（`HUGOKIT_LIVE_SSH_REPO=scratchzjnu/hugo-gui cargo test --test live_hosts -- --ignored real_ssh_push_publishes_a_site_on_github --nocapture`，走应用自己的 `prepare_and_publish_github_pages(root, target, None)`；联测先 clone 真实仓库再发布）：
+
+| 次序 | 提交 | 真实 run | GitHub 的结论 | 说明 |
+| --- | --- | --- | --- | --- |
+| 1 | `8692a17` | 52756842457 | `failure`，jobs 0 | 推送成功（SSH 密钥，无 token）；run 无任何 job → 定位为 workflow 语法非法（branches 写表达式） |
+| 2 | — | — | push 被拒 | `git push origin HEAD:main` → `! [rejected] … (fetch first)`：远端已有首推提交而临时站点是新历史 → 补 rejected 提示、联测改为先 clone |
+| 3 | `10a3d9a` | 52757481476 | `failure`，jobs 2 | `build` 全部步骤 **success**（Setup Hugo 下 extended deb 成功、`hugo --gc --minify` 成功、upload-pages-artifact 成功）；`deploy` 在 `actions/deploy-pages@v4` 失败——仓库 Pages 未开启（无 token 无法调 Pages API）。应用如实返回 `ok=false` / `GitHub Actions build failed (failed (failure))`，未谎报 Published |
+
+真实 run 52757481476 的 job 步骤（api.github.com 读得）：`build`: Set up job / checkout@v4 / Setup Hugo / Build / upload-pages-artifact@v3 / Post checkout / Complete job 全部 success；`deploy`: Set up job success、deploy-pages@v4 **failure**、Complete job success。即：生成的 workflow 已被 GitHub 正确解析并在 ubuntu runner 上真实构建出站点，剩下只有「开启 Pages」一步需要账号凭据（或在仓库 Settings → Pages → Source 选 GitHub Actions）。
+
+**设备码**：本轮用用户 Client ID 两次向真实 `github.com/login/device/code` 申请成功；第二次（修正后）user code `D032-B478` 已由 `open https://github.com/login/device` 打开授权页，测试在后台等账号持有人批准（批准后自动写 Keychain → `GET /user` 确认登录名 → 用真 token 跑 `prepare`（含 Pages API 开启）→ 推送 → 轮询到绿色 run）。PAT `ghp_c7UZ…` 仍被 api.github.com 以 `401 Bad credentials` 拒绝（已失效或复制错位，未写入任何地方）。
+
+**计数**：`lib` 144 passed + 6 ignored（publish 50，其中 github 33）；前端 node test 12 pass；`scripts/verify.sh` ALL GREEN（新增 3f 守卫）；`scripts/live-hosts/run.sh` 7 passed（`real_ssh_push_publishes_a_site_on_github` 与设备码授权测试默认 skip，单独以环境变量运行）。
+
 ## 3. 功能清单对照（F01–F12）
 
 | 域 | 状态 | 说明与证据 |
@@ -229,12 +258,12 @@ Stop hook 仍指向「真实账号授权未验」，而用户卡在注册 OAuth 
 | 窗口像素截图 | 已取得 | 本机存在 Aqua 会话（前几轮误判为无显示器）。`docs/acceptance/screenshots/` 7 张真实截图：编辑器、SCSS Starter 分栏预览、Check 评分、Site 配置、媒体库、Reference 对话框、通知横幅；见 §2.6 |
 | 菜单栏图标视觉状态 | 未单独截图 | 已能截图，但本轮未单独截取菜单栏托盘图标；图标解码、菜单构建、状态切换有 `app::platform` 单测与 tray_icon_decode 集成测试 |
 | 原生通知弹窗 | 已实际弹出 | 本机真实弹出横幅并截图（`07-notification-banner.jpg`）；`#[ignore]` 测试 `posts_a_real_notification_banner` 通过；另有 `applescript_for_notification` 转义单测 + `NotificationSettings` 门控单测 |
-| GitHub OAuth device flow 与真实远端推送 | 应用内登录入口已实机验证到真实 github.com；账号授权需用户自己的 OAuth App | 真实 `github.com/login/device/code` 对占位 client_id 回 `HTTP 404 {"error":"Not Found"}` 且错误体透传（`real_github_device_endpoint_rejects_unknown_client`）；真实登录钥匙串 token 写入/轮换/删除实跑通过（`keychain_round_trips_the_github_token`）；真实 `api.github.com` 的 Actions run 轮询实跑通过（`real_github_actions_runs_api_reports_a_real_run`，§2.7）。§2.8：登录已做成设置页可用（client id 存 `settings.json`，真窗口实测到真实 github.com 的 404 回显；`GET /user` 取登录名、toast 可见性缺陷修复）。设备码只发给已注册 OAuth App，批准须账号持有人在浏览器完成——本机没有已注册的 OAuth App client id，已备一键人工验收 `github_device_flow_authorizes_a_real_account`（`HUGOKIT_GITHUB_CLIENT_ID=<client id>`）；授权后的推送/写 workflow 同需该 token。**第十轮**新增第二条登录路径：设置页粘贴个人访问令牌（`github_sign_in_with_token` → `verify_personal_token` 先 `GET /user` 校验再入 Keychain），真窗口实测占位令牌被真实 api.github.com 以 `401 Bad credentials` 拒绝、toast 回显且钥匙串未写入（`screenshots/10`）；有效凭据（设备码批准或有效 PAT）仍未到手。**第九轮**：授权之后才会走到的带 token 推送路径，已按 git 真实凭据协议单独做实——`git_with_token` 修掉凭据助手缺 `username=` 与 `-c` 选项在子命令之后两个必败缺陷（§2.9），并在真 `git-http-backend` + Basic 认证下以错/对 token 两路实跑（`real_git_push_sends_the_token_to_an_authenticated_server`，run.sh 5 passed）；真实 github.com 上的账户授权与随后的真实写入仍未执行（只缺 Client ID + 浏览器批准） |
+| GitHub OAuth device flow 与真实远端推送 | 应用内登录入口已实机验证到真实 github.com；账号授权需用户自己的 OAuth App | 真实 `github.com/login/device/code` 对占位 client_id 回 `HTTP 404 {"error":"Not Found"}` 且错误体透传（`real_github_device_endpoint_rejects_unknown_client`）；真实登录钥匙串 token 写入/轮换/删除实跑通过（`keychain_round_trips_the_github_token`）；真实 `api.github.com` 的 Actions run 轮询实跑通过（`real_github_actions_runs_api_reports_a_real_run`，§2.7）。§2.8：登录已做成设置页可用（client id 存 `settings.json`，真窗口实测到真实 github.com 的 404 回显；`GET /user` 取登录名、toast 可见性缺陷修复）。设备码只发给已注册 OAuth App，批准须账号持有人在浏览器完成——本机没有已注册的 OAuth App client id，已备一键人工验收 `github_device_flow_authorizes_a_real_account`（`HUGOKIT_GITHUB_CLIENT_ID=<client id>`）；授权后的推送/写 workflow 同需该 token。**第十轮**新增第二条登录路径：设置页粘贴个人访问令牌（`github_sign_in_with_token` → `verify_personal_token` 先 `GET /user` 校验再入 Keychain），真窗口实测占位令牌被真实 api.github.com 以 `401 Bad credentials` 拒绝、toast 回显且钥匙串未写入（`screenshots/10`）；有效凭据（设备码批准或有效 PAT）仍未到手。**第九轮**：授权之后才会走到的带 token 推送路径，已按 git 真实凭据协议单独做实——`git_with_token` 修掉凭据助手缺 `username=` 与 `-c` 选项在子命令之后两个必败缺陷（§2.9），并在真 `git-http-backend` + Basic 认证下以错/对 token 两路实跑（`real_git_push_sends_the_token_to_an_authenticated_server`，run.sh 5 passed）；真实 github.com 上的账户授权与随后的真实写入仍未执行（只缺 Client ID + 浏览器批准）。**第十一轮**：真实 github.com 仓库写入已执行——本机 SSH 密钥 `~/.ssh/id_rsa_github`（GitHub 账号 `scratchzjnu`）经应用自身的 `prepare_and_publish_github_pages` 推送到 `scratchzjnu/hugo-gui`（提交 `10a3d9a`），真实 workflow run 52757481476 的 `build` 全部步骤 success（extended deb 安装、hugo 构建、上传 Pages 工件），`deploy` 因仓库 Pages 未开启而失败；应用如实报 `ok=false`。首推（`8692a17`）暴露出 workflow 表达式非法（run 52756842457 jobs=0），已改为字面分支并实测通过（§2.11）。设备码授权码已发起、等账号持有人在浏览器批准；批准后自动写 Keychain 并用真 token 开启 Pages 跑到绿色 run |
 | SFTP/FTP 真实远端上传 | 已对真实协议服务器实机通过 | §2.7：真实 SSH/SFTP 服务器（paramiko）与真实显式 TLS FTP 服务器（pyftpdlib）上，应用自身的 `sftp`/`curl` 路径完成增量三阶段、大批量（53 文件分 2 次登录）与删除，实跑暴露并修复 3 个真实缺陷（sftp 无 `mkdir -p`、FTP 删除后 HEAD 必败、主机密钥写入用户 `~/.ssh/known_hosts`）。SFTP 口令登录（sshpass）本机未装，未执行 |
 | Sparkle 式自动替换安装 | 部分 | 改为"检查→release notes→确认→下载 DMG 并打开"，由用户拖入 Applications；未签名应用不能静默自更 |
 | Sparkle appcast / 系统画像禁用 | 符合 | 更新检查仅带通用 User-Agent，无任何设备或用户标识 |
 
-第三轮关闭了原列 6 项未闭环；第四轮关闭「统计」中 5 项；第五轮关闭剩余 4 处简化中的 3 处并为 Hugo 0.170+ 变更补齐 Dart Sass 注入与按需下载；第六轮关闭最后 1 处简化（Starter 改用 SCSS + Dart Sass，真实 Sass 2.3.0 装入并构建通过），并以真实窗口截图完成界面验收、修复 Split 预览 iframe 被 CSP+ATS 拦截的缺陷、实测原生通知横幅与真实 GitHub OAuth 端点 404。第七轮把剩余「需外网/远端」项实做：真实 `api.github.com` Actions run 轮询、真实 SFTP 与显式 TLS FTP 服务器上的增量发布、真实登录钥匙串 token 往返，均通过并修掉 5 个实机缺陷（§2.7），`verify.sh` 增 1c 步守卫技能包配置。第八轮补齐 GitHub 登录的应用内入口（client id 存设置、设置页 GitHub 区、按 `interval` 轮询、账号状态带登录名），并在真实窗口把「未配置」与「真实 github.com 404」两条路径实拍下来，同时修掉 toast 无重绘时不显示的缺陷（§2.8，`verify.sh` 3b 守卫）。第九轮不开新功能，专查「拿到 token 之后」的代码路径：按 git 的真实凭据协议实测，发现并修掉 2 个使已授权推送**必然本地失败**的缺陷（凭据助手不回 `username=`、`-c` 选项写在子命令之后），另补无 git 身份时的提交回退与 API 错误体透传；新增 4 个单测 + 1 个真 `git-http-backend` Basic 认证推送联测，`verify.sh` 增 3c 守卫（§2.9）。第十轮增加「个人访问令牌」登录入口（设置页折叠块 + `github_sign_in_with_token` + `verify_personal_token`，校验先于落盘），用真窗口实测了一条打到真实 api.github.com 的 401 回显并在截图里留下证据（§2.10），`verify.sh` 增 3d 守卫。现 **未实现功能缺口 0 项、明确简化 0 处**；唯一未执行项是真实 GitHub 账号的一次成功授权（设备码批准或粘贴有效 PAT 二选一即可），逐条列在 `PARITY.md` 末尾「统计」。
+第三轮关闭了原列 6 项未闭环；第四轮关闭「统计」中 5 项；第五轮关闭剩余 4 处简化中的 3 处并为 Hugo 0.170+ 变更补齐 Dart Sass 注入与按需下载；第六轮关闭最后 1 处简化（Starter 改用 SCSS + Dart Sass，真实 Sass 2.3.0 装入并构建通过），并以真实窗口截图完成界面验收、修复 Split 预览 iframe 被 CSP+ATS 拦截的缺陷、实测原生通知横幅与真实 GitHub OAuth 端点 404。第七轮把剩余「需外网/远端」项实做：真实 `api.github.com` Actions run 轮询、真实 SFTP 与显式 TLS FTP 服务器上的增量发布、真实登录钥匙串 token 往返，均通过并修掉 5 个实机缺陷（§2.7），`verify.sh` 增 1c 步守卫技能包配置。第八轮补齐 GitHub 登录的应用内入口（client id 存设置、设置页 GitHub 区、按 `interval` 轮询、账号状态带登录名），并在真实窗口把「未配置」与「真实 github.com 404」两条路径实拍下来，同时修掉 toast 无重绘时不显示的缺陷（§2.8，`verify.sh` 3b 守卫）。第九轮不开新功能，专查「拿到 token 之后」的代码路径：按 git 的真实凭据协议实测，发现并修掉 2 个使已授权推送**必然本地失败**的缺陷（凭据助手不回 `username=`、`-c` 选项写在子命令之后），另补无 git 身份时的提交回退与 API 错误体透传；新增 4 个单测 + 1 个真 `git-http-backend` Basic 认证推送联测，`verify.sh` 增 3c 守卫（§2.9）。第十轮增加「个人访问令牌」登录入口（设置页折叠块 + `github_sign_in_with_token` + `verify_personal_token`，校验先于落盘），用真窗口实测了一条打到真实 api.github.com 的 401 回显并在截图里留下证据（§2.10），`verify.sh` 增 3d 守卫。第十一轮把 GitHub Pages 发布整条链路在真实 github.com 仓库（`scratchzjnu/hugo-gui`）上跑通到 Actions：SSH 密钥身份免 token 推送成功，真实 run 52757481476 的 `build` job 全步 success，`deploy` 仅因仓库 Pages 未开启失败；顺带修掉 `prepare_github_target` 无调用点、`run_capture` 未接管道、workflow branches 写表达式（首推 run 52756842457 jobs=0）、设备码轮询遇传输抖动整次放弃四个实测缺陷（§2.11），`verify.sh` 增 3f 守卫。现 **未实现功能缺口 0 项、明确简化 0 处**；唯一未执行项仍是真实 GitHub 账号的一次成功授权（设备码批准或有效 PAT），它只卡「Pages 改为可通过 API 开启 + deploy job 变绿」这最后一步，逐条列在 `PARITY.md` 末尾「统计」。
 
 ## 5. 打包
 
@@ -251,4 +280,4 @@ HugoKit RS.app/Contents/
 
 ## 6. 质量门槛
 
-`docs/QUALITY-GATES.md` 记录 L01–L10，每条来自一次真实缺陷（快照失败拒写、路径逃逸、凭据 Keychain、token 仅规范域名、tokio kill 必须 await、多行 JSON front matter、starter 创建缺 `static/css` 目录、托盘图标 PNG 合法性）。
+`docs/QUALITY-GATES.md` 记录 L01–L14，每条来自一次真实缺陷（快照失败拒写、路径逃逸、凭据 Keychain、token 仅规范域名、tokio kill 必须 await、多行 JSON front matter、starter 创建缺 `static/css` 目录、托盘图标 PNG 合法性、前端改动必须重建内嵌资源、带凭据外部协议按客户端协议真实往返、`pub fn` 有测试不等于产品可达且子进程必须接管道、生成给外部系统执行的模板必须按其解析规则并在真实系统跑通、外部轮询区分传输失败与对方裁决并设截止时间）。

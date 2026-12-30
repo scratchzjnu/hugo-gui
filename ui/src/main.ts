@@ -131,6 +131,17 @@ function scheduleGithubPoll(device: any) {
   githubPollTimer = window.setTimeout(async () => {
     githubPollTimer = null;
     if (!S.githubAuth) return;
+    // The code GitHub issued is only good for `expires_in`. Without this deadline an
+    // unreachable network keeps a dead sign-in polling forever (each poll is now pending
+    // instead of fatal, so nothing else would ever stop it).
+    if (Number.isFinite(device.deadline) && Date.now() > device.deadline) {
+      if (S.githubAuth?.device_code === device.device_code) {
+        S.githubAuth = null;
+        toast("GitHub sign-in expired — start again for a new code");
+        render();
+      }
+      return;
+    }
     let ok = false;
     try {
       ok = await call("github_poll_auth", { deviceCode: device.device_code, userCode: device.user_code, verificationUri: device.verification_uri, interval: device.interval, expiresIn: device.expires_in });
@@ -155,7 +166,7 @@ async function startGithubSignIn() {
     S.settings = await call("get_settings");
     const device = await call("github_start_auth");
     stopGithubPolling();
-    S.githubAuth = device;
+    S.githubAuth = { ...device, deadline: Date.now() + (Number(device.expires_in) || 900) * 1000 };
     render();
     await call("open_url", { url: device.verification_uri });
     scheduleGithubPoll(device);
@@ -196,6 +207,10 @@ function githubSectionHtml(s: any): string {
     status = `Signed in${g.login ? ` as <b>${esc(g.login)}</b>${g.name ? ` (${esc(g.name)})` : ""}` : ""}${g.account_error ? ` · profile lookup failed: ${esc(g.account_error)}` : ""}.`;
   } else if (g) {
     status = "Not signed in. GitHub only issues device codes to registered OAuth Apps: create one at github.com/settings/applications (enable Device Flow) and paste its Client ID below.";
+    if (g.ssh) {
+      const shortKey = String(g.ssh.key_path ?? "").replace(/^\/Users\/[^/]+/, "~");
+      status = `No token yet, but the SSH key <code>${esc(shortKey)}</code> on this Mac is registered to GitHub account <b>${esc(g.ssh.login)}</b>: publishing pushes over SSH without any token. Workflow status and setting Pages up still need a sign-in below.`;
+    }
   } else {
     status = "Checking GitHub sign-in…";
   }
@@ -385,6 +400,15 @@ async function doPublish(targetId: string, password?: string) {
   const res = await call("publish_target_cmd", { siteId: S.siteId, targetId, password });
   S.lastPublish = { stage: "done", targetId, res };
   toast(res?.blocked ? "Publish blocked by check errors" : "Publish finished");
+  S.targets = await call("get_publish_targets", { siteId: S.siteId });
+  render();
+}
+// Set a GitHub Pages target up without publishing: git init/origin, .gitignore, baseURL,
+// the managed workflow file, and GitHub Pages switched on when signed in.
+async function doPrepareTarget(targetId: string) {
+  if (!S.siteId) return;
+  const actions: string[] = await call("github_prepare_target", { siteId: S.siteId, targetId });
+  S.lastPublish = { stage: "prepared", targetId, actions };
   S.targets = await call("get_publish_targets", { siteId: S.siteId });
   render();
 }
@@ -640,6 +664,7 @@ function renderSiteSection(): string {
         <div class="small">Targets: ${S.targets.length}</div>
         ${S.targets.map((t) => `<div class="finding"><div class="body"><div class="title">${esc(t.name || t.id)} ${t.paused ? "<span class='pill'>paused</span>" : ""}</div>
           <div class="small">${t.kind?.kind === "GitHubPages" ? "GitHub Pages · " + esc(t.kind.repo ?? t.kind.GitHubPages?.repo ?? "") : "Host · " + esc(t.kind.Host?.host ?? t.kind.host ?? "")}</div></div>
+          ${t.kind?.kind === "GitHubPages" ? `<button class="btn small" data-prepare-target="${esc(t.id)}">Set Up Pages</button>` : ""}
           <button class="btn small" data-publish-target="${esc(t.id)}">Publish Here</button>
           <button class="btn small" data-remove-target="${esc(t.id)}">Remove</button></div>`).join("")}
         <button class="btn" id="add-target">＋ Add Target…</button>
@@ -890,6 +915,12 @@ function renderModal(): string {
         <button class="btn primary" id="confirm-publish" data-target="${esc(lp.targetId)}">Publish ${changes.length} file(s)</button>
         <button class="btn" data-close-modal="1">Cancel</button></div></div>`;
     }
+    if (lp.stage === "prepared") {
+      const actions: string[] = lp.actions ?? [];
+      return `<div class="modal-backdrop" data-close-modal="1"><div class="modal"><h3>GitHub Pages setup — ${esc(t?.name ?? lp.targetId)}</h3>
+        ${actions.map((a) => `<div class="small">• ${esc(a)}</div>`).join("") || `<div class="small">Nothing to change.</div>`}
+        <div class="hr"></div><button class="btn" data-close-modal="1">Close</button></div></div>`;
+    }
     if (lp.stage === "uploading") return `<div class="modal-backdrop"><div class="modal"><h3>Publishing…</h3><div class="small">Uploading to ${esc(t?.name ?? lp.targetId)}</div><div class="hr"></div><button class="btn" id="cancel-publish">Cancel Publish</button></div></div>`;
     return `<div class="modal-backdrop" data-close-modal="1"><div class="modal"><h3>Publish result</h3>
       <pre class="diff">${esc(JSON.stringify(lp.res ?? {}, null, 2))}</pre><button class="btn" data-close-modal="1">Close</button></div></div>`;
@@ -992,6 +1023,7 @@ function bind() {
   on("#copy-site-path", "click", () => { navigator.clipboard?.writeText(curSite()?.path ?? ""); toast("Copied"); });
   on("#add-target", "click", () => openModal("target"));
   on("[data-publish-target]", "click", async (e) => { const id = (e.currentTarget as HTMLElement).dataset.publishTarget!; await planPublish(id); });
+  on("[data-prepare-target]", "click", async (e) => { await doPrepareTarget((e.currentTarget as HTMLElement).dataset.prepareTarget!); });
   on("[data-remove-target]", "click", async (e) => { await call("remove_target", { siteId: S.siteId, targetId: (e.currentTarget as HTMLElement).dataset.removeTarget }); S.targets = await call("get_publish_targets", { siteId: S.siteId }); render(); });
   on("#save-build-opts", "click", async () => {
     const b: any = { ...(S.siteSettings?.build ?? {}) };
