@@ -36,6 +36,10 @@ pub struct AppSettings {
     pub show_changes_before_publishing: bool,
     pub appearance: String,
     pub notifications: NotificationSettings,
+    /// Client id of the user's GitHub OAuth App (device flow). GitHub issues device codes only
+    /// to registered apps, so a shipped build carries no id; the user pastes theirs in Settings.
+    #[serde(default)]
+    pub github_client_id: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -46,6 +50,7 @@ impl Default for AppSettings {
             show_changes_before_publishing: true,
             appearance: "flat".into(),
             notifications: NotificationSettings::default(),
+            github_client_id: None,
         }
     }
 }

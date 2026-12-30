@@ -809,21 +809,48 @@ pub fn check_live_cmd(url: String) -> Option<bool> {
     github::check_live(&url)
 }
 
+/// Save (or clear) the GitHub OAuth App client id the device flow runs under. GitHub only
+/// issues device codes to registered OAuth Apps, so this is the user's own app id.
 #[tauri::command]
-pub fn github_start_auth() -> Result<github::DeviceCode, String> {
-    github::start_device_flow().map_err(err)
+pub fn github_set_client_id(state: St<'_>, client_id: String) -> Result<(), String> {
+    let cleaned = client_id.trim().to_string();
+    if let Ok(mut p) = state.persisted.lock() {
+        p.app.github_client_id = if cleaned.is_empty() { None } else { Some(cleaned) };
+    }
+    state.save();
+    Ok(())
+}
+
+fn github_client_id(state: &AppState) -> Result<String, String> {
+    github::client_id_from(state.app_settings().github_client_id.as_deref()).map_err(err)
 }
 
 #[tauri::command]
-pub fn github_poll_auth(device_code: String, user_code: String, verification_uri: String, interval: u64, expires_in: u64) -> Result<bool, String> {
+pub fn github_start_auth(state: St<'_>) -> Result<github::DeviceCode, String> {
+    let cid = github_client_id(&state)?;
+    github::start_device_flow_with(&cid).map_err(err)
+}
+
+#[tauri::command]
+pub fn github_poll_auth(state: St<'_>, device_code: String, user_code: String, verification_uri: String, interval: u64, expires_in: u64) -> Result<bool, String> {
+    let cid = github_client_id(&state)?;
     let d = github::DeviceCode { device_code, user_code, verification_uri, interval, expires_in };
-    Ok(github::poll_device_token(&d).map_err(err)?.is_some())
+    Ok(github::poll_and_store_with(&cid, &d).map_err(err)?.is_some())
 }
 
 #[tauri::command]
-pub fn github_account_status() -> Result<Value, String> {
+pub fn github_account_status(state: St<'_>) -> Result<Value, String> {
     let token = github::load_github_token().map_err(err)?;
-    Ok(json!({ "signed_in": token.is_some() }))
+    let client_id_set = github::client_id_from(state.app_settings().github_client_id.as_deref()).is_ok();
+    match token {
+        Some(tok) => match github::signed_in_account(&tok) {
+            Ok(acct) => Ok(json!({ "signed_in": true, "login": acct.login, "name": acct.name, "client_id_set": client_id_set })),
+            // Keep the token and report the lookup failure separately: a network blip must not
+            // look like a signed-out account.
+            Err(e) => Ok(json!({ "signed_in": true, "login": Value::Null, "name": Value::Null, "client_id_set": client_id_set, "account_error": e.to_string() })),
+        },
+        None => Ok(json!({ "signed_in": false, "login": Value::Null, "name": Value::Null, "client_id_set": client_id_set })),
+    }
 }
 
 #[tauri::command]

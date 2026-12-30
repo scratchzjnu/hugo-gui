@@ -100,6 +100,7 @@ pub fn run() {
             commands::plan_changes_cmd,
             commands::publish_all_cmd,
             commands::check_live_cmd,
+            commands::github_set_client_id,
             commands::github_start_auth,
             commands::github_poll_auth,
             commands::github_account_status,

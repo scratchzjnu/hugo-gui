@@ -45,6 +45,12 @@ step "3/5 frontend (typecheck + build + editor completion tests)"
 (cd "$ROOT/ui" && npx tsc --noEmit && npm run build >/dev/null && npm test 2>&1 | grep -E "^# (pass|fail)")
 check $? "tsc + vite build + node --test"
 
+step "3b/5 toast visibility"
+# A toast fired without a re-render (e.g. a command error while a modal stays open) must
+# still become visible: renderToast has to toggle the element's display itself.
+grep -q 'el.style.display = S.toast ? "" : "none"' "$ROOT/ui/src/main.ts"
+check $? "renderToast toggles display (errors surfaced without a re-render)"
+
 step "4/5 release build"
 (cd "$ROOT/src-tauri" && cargo build --release 2>&1 | tail -1)
 check $? "cargo build --release"

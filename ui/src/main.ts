@@ -45,6 +45,8 @@ const S = {
   targets: [] as Target[],
   settings: null as any,
   hugo: null as any,
+  github: null as any,
+  githubAuth: null as any,
   referenceQuery: "",
   reference: [] as any[],
   modal: null as null | { kind: string; data?: any },
@@ -67,7 +69,13 @@ const S = {
 const $ = (sel: string) => document.querySelector(sel) as HTMLElement | null;
 const esc = (s: any) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
 function toast(msg: string) { S.toast = msg; renderToast(); setTimeout(() => { if (S.toast === msg) { S.toast = ""; renderToast(); } }, 2600); }
-function renderToast() { const el = $("#toast"); if (el) el.textContent = S.toast; else if (S.toast) { const d = document.createElement("div"); d.id = "toast"; d.className = "toast"; d.textContent = S.toast; document.body.appendChild(d); } }
+function renderToast() {
+  // Toggle visibility here too: a toast fired without a following render() (e.g. the error
+  // `call` shows while a modal stays open) used to stay `display:none` from the last render.
+  const el = $("#toast");
+  if (el) { el.textContent = S.toast; el.style.display = S.toast ? "" : "none"; return; }
+  if (S.toast) { const d = document.createElement("div"); d.id = "toast"; d.className = "toast"; d.textContent = S.toast; document.body.appendChild(d); }
+}
 
 async function call<T = any>(cmd: string, args?: any): Promise<T> {
   try { return await invoke<T>(cmd, args ?? {}); }
@@ -104,6 +112,87 @@ async function boot() {
 }
 
 async function refreshHugo() { S.hugo = await call("hugo_detect"); }
+
+// GitHub sign-in (OAuth device flow). The client id belongs to the user's own OAuth App;
+// it is stored in Settings, never baked into the binary.
+let githubPollTimer: number | null = null;
+
+async function refreshGithub() {
+  try { S.github = await call("github_account_status"); }
+  catch { S.github = { signed_in: false, client_id_set: false }; }
+}
+
+function stopGithubPolling() {
+  if (githubPollTimer !== null) { window.clearTimeout(githubPollTimer); githubPollTimer = null; }
+}
+
+function scheduleGithubPoll(device: any) {
+  const every = Math.max(5, Number(device.interval) || 5) * 1000;
+  githubPollTimer = window.setTimeout(async () => {
+    githubPollTimer = null;
+    if (!S.githubAuth) return;
+    let ok = false;
+    try {
+      ok = await call("github_poll_auth", { deviceCode: device.device_code, userCode: device.user_code, verificationUri: device.verification_uri, interval: device.interval, expiresIn: device.expires_in });
+    } catch {
+      // Expired or denied code: `call` already showed GitHub's reason.
+      if (S.githubAuth?.device_code === device.device_code) { S.githubAuth = null; render(); }
+      return;
+    }
+    if (!S.githubAuth || S.githubAuth.device_code !== device.device_code) return;
+    if (!ok) { scheduleGithubPoll(device); return; }
+    S.githubAuth = null;
+    await refreshGithub();
+    toast(`Signed in to GitHub${S.github?.login ? ` as ${S.github.login}` : ""}`);
+    render();
+  }, every);
+}
+
+async function startGithubSignIn() {
+  try {
+    const cid = ($("#set-gh-client") as HTMLInputElement | null)?.value.trim() ?? "";
+    await call("github_set_client_id", { clientId: cid });
+    S.settings = await call("get_settings");
+    const device = await call("github_start_auth");
+    stopGithubPolling();
+    S.githubAuth = device;
+    render();
+    await call("open_url", { url: device.verification_uri });
+    scheduleGithubPoll(device);
+  } catch {
+    // The command / `call` already reported why (missing client id, unknown app, ...).
+  }
+}
+
+async function signOutGithub() {
+  stopGithubPolling();
+  S.githubAuth = null;
+  await call("github_disconnect");
+  await refreshGithub();
+  toast("Signed out of GitHub");
+  render();
+}
+
+function githubSectionHtml(s: any): string {
+  const g = S.github;
+  const auth = S.githubAuth;
+  let status: string;
+  if (g?.signed_in) {
+    status = `Signed in${g.login ? ` as <b>${esc(g.login)}</b>${g.name ? ` (${esc(g.name)})` : ""}` : ""}${g.account_error ? ` · profile lookup failed: ${esc(g.account_error)}` : ""}.`;
+  } else if (g) {
+    status = "Not signed in. GitHub only issues device codes to registered OAuth Apps: create one at github.com/settings/applications (enable Device Flow) and paste its Client ID below.";
+  } else {
+    status = "Checking GitHub sign-in…";
+  }
+  if (auth) {
+    return `<div class="small">${status}</div>
+      <div class="small">Open <b>${esc(auth.verification_uri)}</b> and enter code <b style="font-size:15px;letter-spacing:1px">${esc(auth.user_code)}</b>. Waiting for approval…</div>
+      <button class="btn" id="github-open">Open GitHub</button> <button class="btn" id="github-copy">Copy Code</button> <button class="btn" id="github-signout">Cancel</button>`;
+  }
+  return `<div class="small">${status}</div>
+    <div class="form-row"><label>OAuth App Client ID</label><input id="set-gh-client" value="${esc(s.github_client_id ?? "")}" placeholder="Ov23li…" /></div>
+    <button class="btn" id="github-signin">Sign in to GitHub…</button>${g?.signed_in ? ` <button class="btn" id="github-signout">Sign Out</button>` : ""}`;
+}
 async function refreshSites() {
   const res = await call("list_sites");
   S.sites = res.sites;
@@ -618,6 +707,8 @@ function renderModal(): string {
       <div class="section-title">Hugo</div>
       <div class="small">${S.hugo?.found ? `Hugo ${esc(S.hugo.info.version)}${S.hugo.info.extended ? " (extended)" : ""} at ${esc(S.hugo.info.path)}` : "Hugo not found"}</div>
       <button class="btn" id="settings-retry-hugo">Retry Detection</button> <button class="btn" id="settings-install-hugo">Install Hugo</button>
+      <div class="section-title">GitHub</div>
+      ${githubSectionHtml(s)}
       <div class="section-title">Updates</div>
       <div class="small">Current version ${esc(S.hugo?.app_version ?? "0.1.0")}. Checks the release feed only — no identifiers are sent.</div>
       <button class="btn" id="check-update">Check for Updates…</button>
@@ -813,7 +904,7 @@ function bind() {
   });
   on("#add-site", "click", () => openModal("add-site"));
   on("#new-site", "click", () => openModal("new-site"));
-  on("#open-settings", "click", () => openModal("settings"));
+  on("#open-settings", "click", async () => { await refreshGithub(); openModal("settings"); });
   on("#start-server", "click", startServer);
   on("#stop-server", "click", stopServer);
   on("#restart-server", "click", restartServer);
@@ -906,10 +997,16 @@ function bind() {
     s.show_changes_before_publishing = ($("#set-changes") as HTMLInputElement).checked;
     s.appearance = ($("#set-appearance") as HTMLSelectElement).value;
     document.querySelectorAll("[data-notif]").forEach((el) => { s.notifications[(el as HTMLElement).dataset.notif!] = (el as HTMLInputElement).checked; });
+    const ghid = $("#set-gh-client") as HTMLInputElement | null;
+    if (ghid) s.github_client_id = ghid.value.trim() || null;
     await call("update_settings", { settings: s });
     closeModal(); toast("Settings saved");
   });
   on("#settings-retry-hugo", "click", async () => { await refreshHugo(); render(); });
+  on("#github-signin", "click", () => { void startGithubSignIn(); });
+  on("#github-signout", "click", () => { void signOutGithub(); });
+  on("#github-open", "click", () => { const a = S.githubAuth; if (a) call("open_url", { url: a.verification_uri }).catch(() => null); });
+  on("#github-copy", "click", () => { const a = S.githubAuth; if (a) { navigator.clipboard?.writeText(a.user_code); toast("Copied"); } });
   on("#settings-install-hugo", "click", async () => {
     await call("hugo_install");
     // Hugo 0.170+ needs Dart Sass for SCSS sites, so fetch it alongside the binary.
@@ -928,7 +1025,7 @@ function bind() {
   });
   on("#download-update", "click", async (e) => { const url = (e.currentTarget as HTMLElement).dataset.url!; await call("download_update_cmd", { url }); toast("Update downloaded and opened"); });
   on("#open-release", "click", (e) => call("open_url", { url: (e.currentTarget as HTMLElement).dataset.url! }));
-  on("#install-hugo", "click", () => openModal("settings"));
+  on("#install-hugo", "click", async () => { await refreshGithub(); openModal("settings"); });
   on("#do-add-site", "click", async () => { await call("add_site", { path: ($("#add-site-path") as HTMLInputElement).value }); closeModal(); await refreshSites(); const added = S.sites[S.sites.length - 1]; if (added) await selectSite(added.record.id); });
   on("#do-watch-folder", "click", async () => { await call("watch_folder", { path: ($("#watch-folder-path") as HTMLInputElement).value }); closeModal(); await refreshSites(); render(); });
   on("#do-import-git", "click", async () => { await call("import_git_site", { url: ($("#import-url") as HTMLInputElement).value, parent: ($("#import-parent") as HTMLInputElement).value }); closeModal(); await refreshSites(); render(); });

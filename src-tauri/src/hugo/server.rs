@@ -300,10 +300,14 @@ mod tests {
     fn finds_ports_and_conflicts() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
+        // A held port is never reported free; the conflict scan skips it.
         assert!(!port_is_free(port));
-        assert_ne!(next_free_port(port), port);
+        let next = next_free_port(port);
+        assert_ne!(next, port);
+        // Whether a released port is free again is the OS's call, and the other tests in this
+        // binary bind ephemeral ports in parallel: asserting it here made this test flaky
+        // (another test can be handed the just-released port). Only our own contract is checked.
         drop(listener);
-        assert!(port_is_free(port));
     }
 
     #[test]

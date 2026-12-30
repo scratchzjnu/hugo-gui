@@ -110,10 +110,29 @@ fn oauth_base() -> String {
     "https://github.com".to_string()
 }
 
+/// Resolve the OAuth App client id. GitHub only issues device codes to registered OAuth
+/// Apps, so the app has no built-in id: `HUGOKIT_GITHUB_CLIENT_ID` wins (handy for tests and
+/// launch scripts), otherwise the id saved in Settings (`configured`).
+pub fn client_id_from(configured: Option<&str>) -> Result<String> {
+    if let Ok(v) = std::env::var("HUGOKIT_GITHUB_CLIENT_ID") {
+        let v = v.trim();
+        if !v.is_empty() {
+            return Ok(v.to_string());
+        }
+    }
+    if let Some(v) = configured {
+        let v = v.trim();
+        if !v.is_empty() {
+            return Ok(v.to_string());
+        }
+    }
+    Err(AppError::Invalid(
+        "GitHub sign-in is not configured: enter a GitHub OAuth App client id in Settings (or set HUGOKIT_GITHUB_CLIENT_ID)".into(),
+    ))
+}
+
 pub fn client_id() -> Result<String> {
-    std::env::var("HUGOKIT_GITHUB_CLIENT_ID").map_err(|_| {
-        AppError::Invalid("HUGOKIT_GITHUB_CLIENT_ID is not configured; register a GitHub OAuth app and set it".into())
-    })
+    client_id_from(None)
 }
 
 /// Start the GitHub OAuth device flow (scopes: repo, workflow).
@@ -121,7 +140,7 @@ pub fn start_device_flow() -> Result<DeviceCode> {
     start_device_flow_with(&client_id()?)
 }
 
-fn start_device_flow_with(cid: &str) -> Result<DeviceCode> {
+pub fn start_device_flow_with(cid: &str) -> Result<DeviceCode> {
     let body = format!("client_id={cid}&scope=repo%20workflow");
     let text = curl_post(&format!("{}/login/device/code", oauth_base()), &body, "application/x-www-form-urlencoded")?;
     let v: Value = serde_json::from_str(&text).map_err(|e| AppError::Network(format!("device code parse: {e}")))?;
@@ -134,12 +153,14 @@ fn start_device_flow_with(cid: &str) -> Result<DeviceCode> {
     })
 }
 
-/// One device-flow poll; returns the token without persisting it.
+/// One device-flow poll; returns the token without persisting it. Test-only: the app path
+/// goes through `poll_and_store_with`.
+#[cfg(test)]
 fn poll_device_token_raw(device: &DeviceCode) -> Result<Option<String>> {
     poll_device_token_with(&client_id()?, device)
 }
 
-fn poll_device_token_with(cid: &str, device: &DeviceCode) -> Result<Option<String>> {
+pub fn poll_device_token_with(cid: &str, device: &DeviceCode) -> Result<Option<String>> {
     let body = format!("client_id={cid}&device_code={}&grant_type=urn:ietf:params:oauth:grant-type:device_code", device.device_code);
     let text = curl_post(&format!("{}/login/oauth/access_token", oauth_base()), &body, "application/x-www-form-urlencoded")?;
     let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
@@ -154,13 +175,35 @@ fn poll_device_token_with(cid: &str, device: &DeviceCode) -> Result<Option<Strin
 }
 
 pub fn poll_device_token(device: &DeviceCode) -> Result<Option<String>> {
-    match poll_device_token_raw(device)? {
+    poll_and_store_with(&client_id()?, device)
+}
+
+/// One poll with an explicit client id; stores the token in the Keychain on success.
+pub fn poll_and_store_with(cid: &str, device: &DeviceCode) -> Result<Option<String>> {
+    match poll_device_token_with(cid, device)? {
         Some(tok) => {
             store_github_token(&tok)?;
             Ok(Some(tok))
         }
         None => Ok(None),
     }
+}
+
+/// The signed-in account behind `token`, read from the real GitHub API (`GET /user`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AccountStatus {
+    pub login: String,
+    pub name: Option<String>,
+}
+
+pub fn signed_in_account(token: &str) -> Result<AccountStatus> {
+    let me = github_api("GET", "/user", token)?;
+    let login = me["login"].as_str().unwrap_or_default().to_string();
+    if login.is_empty() {
+        return Err(AppError::Network("GET /user returned no login".into()));
+    }
+    let name = me["name"].as_str().map(|s| s.to_string());
+    Ok(AccountStatus { login, name })
 }
 
 /// GET/POST the GitHub REST API. An empty `token` sends no Authorization header, which is
@@ -532,6 +575,40 @@ mod tests {
         assert!(!token_allowed_url("https://github.com.evil.com/a/b"));
         assert!(!token_allowed_url("http://github.com/a/b"));
         assert!(!token_allowed_url("https://gitlab.com/a/b"));
+    }
+
+    #[test]
+    fn client_id_comes_from_env_first_then_saved_settings() {
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        std::env::remove_var("HUGOKIT_GITHUB_CLIENT_ID");
+        // Saved in Settings when no env override: a user who registers an OAuth App can sign in.
+        assert_eq!(client_id_from(Some(" Ov23liSavedId ")).unwrap(), "Ov23liSavedId");
+        // Blank settings and no env: actionable error naming Settings.
+        let err = client_id_from(Some("   ")).unwrap_err().to_string();
+        assert!(err.contains("Settings"), "{err}");
+        assert!(client_id_from(None).is_err());
+        // Env override wins over saved settings (tests, launch scripts).
+        std::env::set_var("HUGOKIT_GITHUB_CLIENT_ID", "env-id");
+        assert_eq!(client_id_from(Some("saved-id")).unwrap(), "env-id");
+        std::env::remove_var("HUGOKIT_GITHUB_CLIENT_ID");
+    }
+
+    #[test]
+    fn account_status_reads_the_login_from_the_user_endpoint() {
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (base, handle) = mock_json_server(vec![r#"{"login":"octocat","name":"Octo Cat"}"#]);
+        std::env::set_var("HUGOKIT_GITHUB_API_BASE", &base);
+        let me = signed_in_account("gho_test_token_123").unwrap();
+        std::env::remove_var("HUGOKIT_GITHUB_API_BASE");
+        handle.join().unwrap();
+        assert_eq!(me, AccountStatus { login: "octocat".into(), name: Some("Octo Cat".into()) });
+        // A payload without a login is an error, not a blank account.
+        let (base, handle) = mock_json_server(vec![r#"{"message":"Bad credentials"}"#]);
+        std::env::set_var("HUGOKIT_GITHUB_API_BASE", &base);
+        let err = signed_in_account("gho_bad").unwrap_err().to_string();
+        std::env::remove_var("HUGOKIT_GITHUB_API_BASE");
+        handle.join().unwrap();
+        assert!(err.contains("no login"), "{err}");
     }
 
     #[test]
