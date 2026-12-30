@@ -24,6 +24,8 @@ export interface CompletionData {
   pages?: { title?: string | null; path: string }[];
   /** Shortcode names found in the site's layouts/shortcodes and theme layouts/shortcodes. */
   shortcodes?: string[];
+  /** Parameters each site shortcode reads via `.Get`, keyed by shortcode name. */
+  shortcodeParams?: Record<string, string[]>;
 }
 
 export interface ApplyResult {
@@ -97,8 +99,14 @@ function pageItems(pages: NonNullable<CompletionData["pages"]>, query: string): 
   return items;
 }
 
-function shortcodeItems(shortcodes: string[] | undefined, query: string): CompletionItem[] {
-  const site: CompletionItem[] = (shortcodes ?? []).map((name) => ({ label: name, insert: `{{< ${name} >}}$0`, hint: "site shortcode" }));
+/** Hint shown next to a site shortcode: its name source plus the `.Get` params it reads. */
+export function shortcodeHint(params: string[] | undefined): string {
+  const named = (params ?? []).filter((p) => p.length > 0);
+  return named.length ? `site shortcode · ${named.join(", ")}` : "site shortcode";
+}
+
+function shortcodeItems(shortcodes: string[] | undefined, query: string, params?: Record<string, string[]>): CompletionItem[] {
+  const site: CompletionItem[] = (shortcodes ?? []).map((name) => ({ label: name, insert: `{{< ${name} >}}$0`, hint: shortcodeHint(params?.[name]) }));
   const seen = new Set(site.map((s) => s.label));
   const merged = site.concat(BUILTIN_SHORTCODES.filter((b) => !seen.has(b.label)));
   return filterItems(merged, query);
@@ -121,7 +129,7 @@ export function completionsFor(before: string, data: CompletionData = {}): Compl
       if (items.length) return { kind: "template", prefixLen: tp[0].length, query, items };
       return null;
     }
-    const items = shortcodeItems(data.shortcodes, query);
+    const items = shortcodeItems(data.shortcodes, query, data.shortcodeParams);
     if (items.length) return { kind: "shortcode", prefixLen: tp[0].length, query, items };
   }
   return null;

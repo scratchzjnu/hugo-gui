@@ -9,7 +9,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::Mutex;
 
 use crate::domain::{AppError, Result};
-use crate::hugo::command::{format_command, server_args, ServerOptions};
+use crate::hugo::command::{format_command, path_with_hugo_dir, server_args, ServerOptions};
 use crate::hugo::detect::detect_hugo;
 use crate::hugo::log::{LogLevel, LogStore};
 
@@ -290,13 +290,6 @@ impl ServerManager {
             let _ = self.stop(&id).await;
         }
     }
-}
-
-/// Make a downloaded Dart Sass next to Hugo discoverable by Hugo.
-fn path_with_hugo_dir(hugo_path: &str) -> String {
-    let dir = Path::new(hugo_path).parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
-    let current = std::env::var("PATH").unwrap_or_default();
-    if dir.is_empty() { current } else { format!("{dir}:{current}") }
 }
 
 #[cfg(test)]

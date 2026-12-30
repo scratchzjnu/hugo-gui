@@ -38,7 +38,8 @@ pub fn curl_bytes(url: &str) -> Result<Vec<u8>> {
 pub fn curl_download(url: &str, dest: &Path) -> Result<()> {
     let out = Command::new("/usr/bin/curl")
         .args([
-            "--fail", "--location", "--silent", "--show-error", "--max-time", "300",
+            "--fail", "--location", "--silent", "--show-error", "--max-time", "1800",
+            "--retry", "3", "--retry-delay", "2",
             "--output", dest.to_str().ok_or_else(|| AppError::Invalid("bad path".into()))?,
             url,
         ])
@@ -126,14 +127,105 @@ fn mac_arch_suffix() -> &'static str {
     }
 }
 
+/// Which macOS release asset to download, and how to unpack it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MacPackage {
+    TarGz,
+    Pkg,
+}
+
+impl MacPackage {
+    pub fn from_name(name: &str) -> Option<Self> {
+        if name.ends_with(".tar.gz") {
+            Some(Self::TarGz)
+        } else if name.ends_with(".pkg") {
+            Some(Self::Pkg)
+        } else {
+            None
+        }
+    }
+}
+
+/// Ordered candidate asset names for a macOS install of `version`.
+///
+/// Hugo up to 0.169 shipped the extended edition as `hugo_extended_<v>_darwin-universal.tar.gz`
+/// (and, for some releases, an extended `.pkg`). From 0.170 the extended edition is gone and macOS
+/// builds are published only as a universal `.pkg` named `hugo_<v>_darwin-universal.pkg`.
+pub fn macos_asset_candidates(version: &str, arch_suffix: &str) -> Vec<String> {
+    vec![
+        format!("hugo_extended_{version}_darwin-universal.tar.gz"),
+        format!("hugo_extended_{version}_darwin-{arch_suffix}.tar.gz"),
+        format!("hugo_extended_{version}_darwin-universal.pkg"),
+        format!("hugo_{version}_darwin-universal.pkg"),
+        format!("hugo_{version}_darwin-universal.tar.gz"),
+        format!("hugo_{version}_darwin-{arch_suffix}.tar.gz"),
+    ]
+}
+
+/// Pick the first candidate present in the release.
+pub fn pick_macos_asset<'a>(release: &'a GithubRelease, version: &str) -> Option<(&'a GithubAsset, MacPackage)> {
+    for name in macos_asset_candidates(version, mac_arch_suffix()) {
+        if let (Some(found), Some(kind)) = (asset(release, &name), MacPackage::from_name(&name)) {
+            return Some((found, kind));
+        }
+    }
+    None
+}
+
+/// Extract `binary_name` from a flat macOS installer package without root privileges:
+/// `pkgutil --expand-full` unpacks the xar archive and its payloads into a scratch
+/// directory, then the single binary is copied out. Nothing is installed system-wide.
+pub fn extract_binary_from_pkg(package: &Path, binary_name: &str, dest: &Path) -> Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let expanded = scratch.path().join("expanded");
+    let out = Command::new("/usr/sbin/pkgutil")
+        .arg("--expand-full")
+        .arg(package)
+        .arg(&expanded)
+        .output()?;
+    if !out.status.success() {
+        return Err(AppError::Network(format!(
+            "pkgutil --expand-full failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    let found = walkdir::WalkDir::new(&expanded)
+        .follow_links(false)
+        .into_iter()
+        .filter_map(|e| e.ok())
+        .find(|e| {
+            e.file_name() == binary_name
+                && e.file_type().is_file()
+                && e.path().components().any(|c| c.as_os_str() == "Payload")
+        })
+        .map(|e| e.into_path())
+        .ok_or_else(|| AppError::Network(format!("{binary_name} not found in package")))?;
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = dest.with_extension("hugokit-download.tmp");
+    fs::copy(&found, &tmp)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = fs::metadata(&tmp)?.permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&tmp, perms)?;
+    }
+    fs::rename(&tmp, dest)?;
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub enum InstallOutcome {
     HomebrewStarted { command: String },
     Installed { path: String, version: String },
 }
 
-/// Auto-install Hugo Extended. If Homebrew is present, run `brew install hugo`;
-/// otherwise download a verified extended release from GitHub into ~/.local/bin/hugo.
+/// Auto-install Hugo. If Homebrew is present, run `brew install hugo`;
+/// otherwise download the verified macOS release from GitHub (extended `.tar.gz`
+/// on older releases, universal `.pkg` extracted without root on 0.170+) into
+/// ~/.local/bin/hugo.
 /// A failed or interrupted install never overwrites an existing Hugo binary.
 pub fn install_hugo() -> Result<InstallOutcome> {
     if has_homebrew() {
@@ -150,11 +242,8 @@ pub fn install_hugo() -> Result<InstallOutcome> {
 
     let release = fetch_latest_release("gohugoio/hugo")?;
     let version = release.tag_name.trim_start_matches('v');
-    let preferred = format!("hugo_extended_{version}_darwin-universal.tar.gz");
-    let fallback = format!("hugo_extended_{version}_darwin-{}.tar.gz", mac_arch_suffix());
-    let chosen = asset(&release, &preferred)
-        .or_else(|| asset(&release, &fallback))
-        .ok_or_else(|| AppError::Network(format!("no macOS extended Hugo asset for {version}")))?;
+    let (chosen, kind) = pick_macos_asset(&release, version)
+        .ok_or_else(|| AppError::Network(format!("no macOS Hugo asset for {version}")))?;
 
     let dir = tempfile::tempdir()?;
     let archive = dir.path().join(&chosen.name);
@@ -171,13 +260,48 @@ pub fn install_hugo() -> Result<InstallOutcome> {
     let target_dir = hugo_install_dir();
     fs::create_dir_all(&target_dir)?;
     let staged = target_dir.join("hugo.hugokit-staging");
-    extract_binary_from_targz(&archive, "hugo", &staged)?;
+    match kind {
+        MacPackage::TarGz => extract_binary_from_targz(&archive, "hugo", &staged)?,
+        MacPackage::Pkg => extract_binary_from_pkg(&archive, "hugo", &staged)?,
+    }
     let out = Command::new(&staged).arg("version").output()?;
     let info = parse_version(&String::from_utf8_lossy(&out.stdout))
         .ok_or_else(|| AppError::Network("downloaded hugo failed version check".into()))?;
     let final_path = target_dir.join("hugo");
     fs::rename(&staged, &final_path)?;
     Ok(InstallOutcome::Installed { path: final_path.to_string_lossy().to_string(), version: info.version })
+}
+
+/// True when the site carries SCSS/Sass sources that Hugo must compile with Dart Sass.
+/// Walks the site (themes included) while skipping build output, VCS and dependency trees.
+pub fn site_needs_sass(site_root: &Path) -> bool {
+    const SKIP: &[&str] = &[".git", "node_modules", "public", "resources", ".hugokit"];
+    walkdir::WalkDir::new(site_root)
+        .max_depth(8)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|e| e.depth() == 0 || !SKIP.contains(&e.file_name().to_string_lossy().as_ref()))
+        .filter_map(|e| e.ok())
+        .any(|e| {
+            e.file_type().is_file()
+                && matches!(e.path().extension().and_then(|x| x.to_str()), Some("scss" | "sass"))
+        })
+}
+
+/// Make sure Dart Sass is available when the site uses Sass: download a verified copy next
+/// to Hugo when neither `sass` on PATH nor a bundled copy exists. Returns whether Sass is
+/// available afterwards; download failures are reported as `false` and never abort the caller.
+pub fn ensure_sass_for_site(site_root: &Path) -> bool {
+    if !site_needs_sass(site_root) {
+        return true;
+    }
+    let Some(hugo) = crate::hugo::detect::detect_hugo() else { return false; };
+    let hugo_path = Path::new(&hugo.path);
+    let hugo_dir = hugo_path.parent().unwrap_or_else(|| Path::new(""));
+    if crate::hugo::detect::has_dart_sass(hugo_dir) {
+        return true;
+    }
+    ensure_dart_sass(Some(hugo_path)).is_ok()
 }
 
 /// Ensure Dart Sass is available next to Hugo or in PATH; download a verified copy if not.
@@ -263,5 +387,78 @@ mod tests {
         let dest = dir.path().join("out/hugo");
         extract_binary_from_targz(&archive, "hugo", &dest).unwrap();
         assert_eq!(fs::read(&dest).unwrap(), b"#!/bin/sh\necho hugo");
+    }
+
+    #[test]
+    fn macos_asset_prefers_extended_targz_then_falls_back_to_pkg() {
+        let old: GithubRelease = serde_json::from_str(r#"{"tag_name":"v0.160.1","assets":[
+            {"name":"hugo_0.160.1_darwin-universal.pkg","browser_download_url":"https://example.com/plain.pkg"},
+            {"name":"hugo_extended_0.160.1_darwin-universal.pkg","browser_download_url":"https://example.com/ext.pkg"},
+            {"name":"hugo_extended_0.160.1_darwin-universal.tar.gz","browser_download_url":"https://example.com/ext.tgz"}
+        ]}"#).unwrap();
+        let (picked, kind) = pick_macos_asset(&old, "0.160.1").unwrap();
+        assert_eq!(picked.name, "hugo_extended_0.160.1_darwin-universal.tar.gz");
+        assert_eq!(kind, MacPackage::TarGz);
+
+        let current: GithubRelease = serde_json::from_str(r#"{"tag_name":"v0.173.2","assets":[
+            {"name":"hugo_0.173.2_linux-amd64.tar.gz","browser_download_url":"https://example.com/linux.tgz"},
+            {"name":"hugo_withdeploy_0.173.2_darwin-universal.pkg","browser_download_url":"https://example.com/wd.pkg"},
+            {"name":"hugo_0.173.2_darwin-universal.pkg","browser_download_url":"https://example.com/plain.pkg"},
+            {"name":"hugo_0.173.2_checksums.txt","browser_download_url":"https://example.com/c.txt"}
+        ]}"#).unwrap();
+        let (picked, kind) = pick_macos_asset(&current, "0.173.2").unwrap();
+        assert_eq!(picked.name, "hugo_0.173.2_darwin-universal.pkg");
+        assert_eq!(kind, MacPackage::Pkg);
+
+        let none: GithubRelease = serde_json::from_str(r#"{"tag_name":"v9.9.9","assets":[{"name":"hugo_9.9.9_windows-amd64.zip","browser_download_url":"https://example.com/w.zip"}]}"#).unwrap();
+        assert!(pick_macos_asset(&none, "9.9.9").is_none());
+    }
+
+    #[test]
+    fn site_needs_sass_only_when_scss_or_sass_sources_exist() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("static/css")).unwrap();
+        fs::write(root.join("static/css/main.css"), "body{}").unwrap();
+        assert!(!site_needs_sass(root));
+        // SCSS hidden in build output or dependencies does not count.
+        fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
+        fs::write(root.join("node_modules/pkg/a.scss"), "x").unwrap();
+        fs::create_dir_all(root.join("public/css")).unwrap();
+        fs::write(root.join("public/css/site.scss"), "x").unwrap();
+        assert!(!site_needs_sass(root));
+        // Theme or project assets do count.
+        fs::create_dir_all(root.join("themes/ananke/assets/scss")).unwrap();
+        fs::write(root.join("themes/ananke/assets/scss/main.scss"), "$c: red;").unwrap();
+        assert!(site_needs_sass(root));
+        fs::remove_dir_all(root.join("themes")).unwrap();
+        fs::create_dir_all(root.join("assets/sass")).unwrap();
+        fs::write(root.join("assets/sass/main.sass"), "body
+  color: red").unwrap();
+        assert!(site_needs_sass(root));
+    }
+
+    #[test]
+    fn extracts_binary_from_pkg_without_root() {
+        // Builds a throwaway flat package with pkgbuild; skipped where it is unavailable.
+        if !Path::new("/usr/bin/pkgbuild").exists() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        fs::create_dir_all(root.join("usr/local/bin")).unwrap();
+        fs::write(root.join("usr/local/bin/hugo"), b"#!/bin/sh\necho 'hugo v0.999.0 darwin/amd64'\n").unwrap();
+        let package = dir.path().join("fake.pkg");
+        let status = Command::new("/usr/bin/pkgbuild")
+            .args(["--root", root.to_str().unwrap(), "--identifier", "com.hugokit.test", "--version", "0.1", "--install-location", "/", package.to_str().unwrap()])
+            .status().unwrap();
+        assert!(status.success());
+        let dest = dir.path().join("out/hugo");
+        extract_binary_from_pkg(&package, "hugo", &dest).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"#!/bin/sh\necho 'hugo v0.999.0 darwin/amd64'\n");
+        let out = Command::new(&dest).arg("version").output().unwrap();
+        assert!(String::from_utf8_lossy(&out.stdout).contains("hugo v0.999.0"));
+        // A package that does not contain the binary is rejected.
+        assert!(extract_binary_from_pkg(&package, "sass", &dir.path().join("out/sass")).is_err());
     }
 }

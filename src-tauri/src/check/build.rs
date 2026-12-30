@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::site::ensure_gitignore;
 use crate::domain::{AppError, Result};
-use crate::hugo::command::{build_args, format_command, BuildOptions};
+use crate::hugo::command::{build_args, format_command, path_with_hugo_dir, BuildOptions};
 use crate::hugo::detect::detect_hugo;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -40,7 +40,11 @@ pub fn build_isolated(site_root: &Path, opts: &BuildOptions) -> Result<BuildOutc
     let args = build_args(&o)?;
     let command = format_command(Path::new(&hugo.path), &args);
     let started = Instant::now();
-    let output = Command::new(&hugo.path).current_dir(site_root).args(&args).output()?;
+    let output = Command::new(&hugo.path)
+        .current_dir(site_root)
+        .args(&args)
+        .env("PATH", path_with_hugo_dir(&hugo.path))
+        .output()?;
     let duration = started.elapsed().as_secs_f64();
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::domain::{AppError, Result};
-use crate::hugo::command::{build_args, BuildOptions};
+use crate::hugo::command::{build_args, path_with_hugo_dir, BuildOptions};
 
 pub const KEYCHAIN_SERVICE: &str = "hugokit-rs";
 pub const KEYCHAIN_ACCOUNT: &str = "github-token";
@@ -383,7 +383,11 @@ pub fn publish_github_pages(site_root: &Path, target: &GitHubPagesTarget, token:
                 ..Default::default()
             };
             let args = build_args(&opts)?;
-            let out = Command::new(&hugo.path).current_dir(site_root).args(&args).output()?;
+            let out = Command::new(&hugo.path)
+                .current_dir(site_root)
+                .args(&args)
+                .env("PATH", path_with_hugo_dir(&hugo.path))
+                .output()?;
             if !out.status.success() {
                 return Err(AppError::Command { cmd: "hugo build".into(), message: String::from_utf8_lossy(&out.stderr).to_string() });
             }

@@ -266,27 +266,76 @@ pub fn outline(body: &str) -> Vec<Heading> {
 
 /// Shortcode names available to the site: `layouts/shortcodes/*` plus every theme's.
 pub fn site_shortcodes(site_root: &Path) -> Vec<String> {
-    let mut names = std::collections::BTreeSet::new();
+    site_shortcode_specs(site_root).into_iter().map(|s| s.name).collect()
+}
+
+/// One parameter a shortcode reads via `.Get`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ShortcodeParam {
+    /// Named parameter (`"src"`) or zero-based positional index (`"0"`).
+    pub name: String,
+    pub positional: bool,
+}
+
+/// A shortcode template plus the parameters it reads, for completion hints.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ShortcodeSpec {
+    pub name: String,
+    pub params: Vec<ShortcodeParam>,
+}
+
+/// Extract `.Get "name"` and `.Get 0` calls from a shortcode template, in source order.
+pub fn shortcode_params(source: &str) -> Vec<ShortcodeParam> {
+    let re = regex::Regex::new(r#"\.Get\s+(?:"([^"]+)"|(\d+))"#).unwrap();
+    let mut out: Vec<ShortcodeParam> = Vec::new();
+    for cap in re.captures_iter(source) {
+        let param = if let Some(named) = cap.get(1) {
+            ShortcodeParam { name: named.as_str().trim().to_string(), positional: false }
+        } else {
+            ShortcodeParam { name: cap[2].to_string(), positional: true }
+        };
+        if param.name.is_empty() || out.contains(&param) {
+            continue;
+        }
+        out.push(param);
+    }
+    out
+}
+
+/// Every shortcode visible to the site with its parameters. Project
+/// `layouts/shortcodes` wins over themes (themes in name order); dotfiles skipped.
+pub fn site_shortcode_specs(site_root: &Path) -> Vec<ShortcodeSpec> {
     let mut dirs = vec![site_root.join("layouts/shortcodes")];
+    let mut theme_dirs: Vec<PathBuf> = Vec::new();
     if let Ok(rd) = fs::read_dir(site_root.join("themes")) {
         for entry in rd.flatten() {
-            dirs.push(entry.path().join("layouts/shortcodes"));
-        }
-    }
-    for dir in dirs {
-        if let Ok(rd) = fs::read_dir(&dir) {
-            for entry in rd.flatten() {
-                let p = entry.path();
-                if !p.is_file() { continue; }
-                if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
-                    if !stem.starts_with('.') {
-                        names.insert(stem.to_string());
-                    }
-                }
+            if entry.path().is_dir() {
+                theme_dirs.push(entry.path().join("layouts/shortcodes"));
             }
         }
     }
-    names.into_iter().collect()
+    theme_dirs.sort();
+    dirs.extend(theme_dirs);
+    let mut specs: BTreeMap<String, ShortcodeSpec> = BTreeMap::new();
+    for dir in dirs {
+        let Ok(rd) = fs::read_dir(&dir) else { continue };
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let Some(stem) = p.file_stem().and_then(|s| s.to_str()) else { continue };
+            if stem.starts_with('.') || specs.contains_key(stem) {
+                continue;
+            }
+            let source = fs::read_to_string(&p).unwrap_or_default();
+            specs.insert(
+                stem.to_string(),
+                ShortcodeSpec { name: stem.to_string(), params: shortcode_params(&source) },
+            );
+        }
+    }
+    specs.into_values().collect()
 }
 
 /// Backlinks from `ref`/`relref` shortcodes and relative Markdown links to content files.
@@ -692,6 +741,37 @@ mod tests {
         fs::write(root.join("themes/ananke/layouts/shortcodes/badge.html"), "x").unwrap();
         fs::write(root.join("themes/ananke/layouts/shortcodes/.hidden"), "x").unwrap();
         assert_eq!(site_shortcodes(root), vec!["badge".to_string(), "notice".to_string()]);
+    }
+
+    #[test]
+    fn shortcode_params_reads_named_and_positional_gets_in_order() {
+        let source = r#"{{ if .IsNamedParams }}{{ .Get "src" }} {{ .Get "alt" }} {{ .Get "src" }}
+{{ else }}{{ .Get 0 }} {{ .Get 1 }}{{ end }} {{ .Get "caption" }}"#;
+        let params = shortcode_params(source);
+        let names: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, vec!["src", "alt", "0", "1", "caption"]);
+        assert!(params[2].positional && params[3].positional);
+        assert!(!params[0].positional);
+        // Templates without any .Get yield no params.
+        assert!(shortcode_params("<div class=\"notice\">{{ .Inner }}</div>").is_empty());
+    }
+
+    #[test]
+    fn site_shortcode_specs_prefers_project_layout_over_theme() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("layouts/shortcodes")).unwrap();
+        fs::create_dir_all(root.join("themes/ananke/layouts/shortcodes")).unwrap();
+        fs::create_dir_all(root.join("themes/paper/layouts/shortcodes")).unwrap();
+        fs::write(root.join("layouts/shortcodes/notice.html"), r#"{{ .Get "type" }}{{ .Get 0 }}"#).unwrap();
+        fs::write(root.join("themes/ananke/layouts/shortcodes/notice.html"), r#"{{ .Get "ignored" }}"#).unwrap();
+        fs::write(root.join("themes/ananke/layouts/shortcodes/badge.html"), r#"{{ .Get "label" }}"#).unwrap();
+        fs::write(root.join("themes/paper/layouts/shortcodes/badge.html"), r#"{{ .Get "other" }}"#).unwrap();
+        let specs = site_shortcode_specs(root);
+        assert_eq!(specs.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["badge", "notice"]);
+        // The project's notice overrides the theme's, and ananke sorts before paper.
+        assert_eq!(specs[1].params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), vec!["type", "0"]);
+        assert_eq!(specs[0].params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), vec!["label"]);
     }
 
     #[test]

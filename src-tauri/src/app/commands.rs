@@ -166,6 +166,9 @@ pub async fn server_state(state: St<'_>, site_id: String) -> Result<ServerState,
 #[tauri::command]
 pub async fn start_server(state: St<'_>, site_id: String) -> Result<ServerState, String> {
     let root = state.site_root(&site_id).ok_or("site not found")?;
+    // SCSS sites need Dart Sass; fetch it next to Hugo on first use (best effort).
+    let sass_root = root.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || crate::hugo::install::ensure_sass_for_site(&sass_root)).await;
     let opts = state.site_settings(&site_id).server;
     let result = state.servers.start(&site_id, &root, opts).await.map_err(err)?;
     if let ServerState::Running { port, .. } = &result {
@@ -375,7 +378,21 @@ pub fn outline_cmd(state: St<'_>, site_id: String, path: String) -> Result<Vec<p
 #[tauri::command]
 pub fn site_completions_cmd(state: St<'_>, site_id: String) -> Result<Value, String> {
     let root = state.site_root(&site_id).ok_or("site not found")?;
-    Ok(json!({ "shortcodes": pages::site_shortcodes(&root) }))
+    let specs = pages::site_shortcode_specs(&root);
+    let shortcodes: Vec<String> = specs.iter().map(|s| s.name.clone()).collect();
+    let mut params = serde_json::Map::new();
+    for spec in specs {
+        if spec.params.is_empty() {
+            continue;
+        }
+        let names: Vec<String> = spec
+            .params
+            .iter()
+            .map(|p| if p.positional { format!("#{}", p.name) } else { p.name.clone() })
+            .collect();
+        params.insert(spec.name, json!(names));
+    }
+    Ok(json!({ "shortcodes": shortcodes, "params": params }))
 }
 
 #[tauri::command]
@@ -575,6 +592,7 @@ pub fn run_check_cmd(state: St<'_>, site_id: String, force: Option<bool>) -> Res
         }
     }
     let build = state.site_settings(&site_id).build;
+    let _ = crate::hugo::install::ensure_sass_for_site(&root);
     let report = run_check(&root, &build).map_err(err)?;
     if let Ok(mut cache) = state.check_cache.lock() {
         cache.insert(site_id.clone(), (std::time::Instant::now(), report.clone()));
@@ -646,6 +664,7 @@ fn publish_one(state: &AppState, site_id: &str, target_id: &str, password: Optio
     let settings = state.site_settings(site_id);
     let target = settings.targets.iter().find(|t| t.id == target_id).ok_or("target not found")?.clone();
     // Step 1: Check (error blocks publish).
+    let _ = crate::hugo::install::ensure_sass_for_site(&root);
     let report = run_check(&root, &settings.build).map_err(err)?;
     if report.findings.iter().any(|f| f.severity == crate::check::health::Severity::Error) {
         return Ok(json!({ "stage": "check", "blocked": true, "report": report }));
@@ -663,7 +682,12 @@ fn publish_one(state: &AppState, site_id: &str, target_id: &str, password: Optio
             opts.destination = Some(build_dir.strip_prefix(&root).unwrap_or(&build_dir).to_string_lossy().to_string());
             let args = crate::hugo::command::build_args(&opts).map_err(err)?;
             let hugo = detect::detect_hugo().ok_or("Hugo not found")?;
-            let out = SysCommand::new(&hugo.path).current_dir(&root).args(&args).output().map_err(err)?;
+            let out = SysCommand::new(&hugo.path)
+                .current_dir(&root)
+                .args(&args)
+                .env("PATH", crate::hugo::command::path_with_hugo_dir(&hugo.path))
+                .output()
+                .map_err(err)?;
             if !out.status.success() {
                 return Err(format!("Hugo build failed: {}", String::from_utf8_lossy(&out.stderr)));
             }

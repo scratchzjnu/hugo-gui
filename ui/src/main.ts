@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { completionsFor, applyCompletion, type CompletionContext } from "./complete";
+import { dropPointInRect, caretIndexFromRange } from "./drop";
 import "./styles.css";
 
 // ---------- types ----------
@@ -30,6 +31,7 @@ const S = {
   media: [] as any[],
   siteSettings: null as any,
   shortcodes: [] as string[],
+  shortcodeParams: {} as Record<string, string[]>,
   portConflict: null as { want: number; actual: number } | null,
   config: null as any,
   configRawDraft: "",
@@ -118,6 +120,7 @@ async function selectSite(id: string) {
   await loadPages();
   const comp = await call("site_completions_cmd", { siteId: id }).catch(() => null);
   S.shortcodes = comp?.shortcodes ?? [];
+  S.shortcodeParams = comp?.params ?? {};
   const rec = curSite();
   if (rec?.last_page) { const p = S.pages.find((x) => x.path === rec.last_page); if (p) await openPage(p); }
   render();
@@ -613,7 +616,7 @@ function renderModal(): string {
       <div class="small">Banners are posted through macOS Notification Center. If none appear, allow notifications for Script Editor / HugoKit RS in System Settings.</div>
       <button class="btn" id="open-notif-settings">Open Notification Settings…</button>
       <div class="section-title">Hugo</div>
-      <div class="small">${S.hugo?.found ? `Hugo ${esc(S.hugo.info.version)} (extended: ${S.hugo.info.extended}) at ${esc(S.hugo.info.path)}` : "Hugo not found"}</div>
+      <div class="small">${S.hugo?.found ? `Hugo ${esc(S.hugo.info.version)}${S.hugo.info.extended ? " (extended)" : ""} at ${esc(S.hugo.info.path)}` : "Hugo not found"}</div>
       <button class="btn" id="settings-retry-hugo">Retry Detection</button> <button class="btn" id="settings-install-hugo">Install Hugo</button>
       <div class="section-title">Updates</div>
       <div class="small">Current version ${esc(S.hugo?.app_version ?? "0.1.0")}. Checks the release feed only — no identifiers are sent.</div>
@@ -907,7 +910,15 @@ function bind() {
     closeModal(); toast("Settings saved");
   });
   on("#settings-retry-hugo", "click", async () => { await refreshHugo(); render(); });
-  on("#settings-install-hugo", "click", async () => { await call("hugo_install"); await refreshHugo(); toast("Hugo install finished"); render(); });
+  on("#settings-install-hugo", "click", async () => {
+    await call("hugo_install");
+    // Hugo 0.170+ needs Dart Sass for SCSS sites, so fetch it alongside the binary.
+    let sass = "Dart Sass ready";
+    try { await call("hugo_ensure_sass"); } catch (e: any) { sass = `Dart Sass not installed: ${e?.message ?? e}`; }
+    await refreshHugo();
+    toast(`Hugo install finished · ${sass}`);
+    render();
+  });
   on("#check-update", "click", async () => {
     try {
       const u = await call("check_for_update_cmd");
@@ -1147,6 +1158,7 @@ function refreshCompletion(ta: HTMLTextAreaElement) {
   S.completion = completionsFor(ta.value.slice(0, ta.selectionStart), {
     pages: S.pages.map((p: any) => ({ title: p.title, path: p.path })),
     shortcodes: S.shortcodes,
+    shortcodeParams: S.shortcodeParams,
   });
   S.completionIndex = 0;
   paintCompletion();
@@ -1163,7 +1175,22 @@ function acceptCompletion(ta: HTMLTextAreaElement, index: number) {
   paintCompletion();
 }
 
-async function importDroppedPaths(paths: string[]) {
+/** Caret offset under a physical-pixel drop point, or null when it is not over the editor. */
+function editorOffsetAtDropPoint(ta: HTMLTextAreaElement, position: unknown): number | null {
+  const pt = dropPointInRect(position, window.devicePixelRatio || 1, ta.getBoundingClientRect());
+  if (!pt) return null;
+  const doc = document as any;
+  let range: { startContainer: unknown; startOffset: number } | null = null;
+  if (typeof doc.caretRangeFromPoint === "function") {
+    range = doc.caretRangeFromPoint(pt.x, pt.y);
+  } else if (typeof doc.caretPositionFromPoint === "function") {
+    const cp = doc.caretPositionFromPoint(pt.x, pt.y);
+    if (cp) range = { startContainer: cp.offsetNode, startOffset: cp.offset };
+  }
+  return caretIndexFromRange(range, ta, ta.value.length);
+}
+
+async function importDroppedPaths(paths: string[], dropPosition?: unknown) {
   if (!S.siteId || !paths.length || S.modal) return;
   if (S.tab === "media") {
     const imported: any[] = await call("import_media_cmd", { siteId: S.siteId, paths, pagePath: null });
@@ -1173,12 +1200,15 @@ async function importDroppedPaths(paths: string[]) {
     return;
   }
   if (S.tab === "pages" && S.selected) {
+    // Capture the caret under the pointer before the import awaits re-render the page.
+    const taBefore = $("#page-editor") as HTMLTextAreaElement | null;
+    const dropOffset = taBefore && dropPosition !== undefined ? editorOffsetAtDropPoint(taBefore, dropPosition) : null;
     const imported: any[] = await call("import_media_cmd", { siteId: S.siteId, paths, pagePath: S.selected.path });
     const ta = $("#page-editor") as HTMLTextAreaElement | null;
     const insertion = imported.map((m) => m.reference).filter(Boolean).join("\n");
     if (ta && insertion) {
-      const at = ta.selectionStart;
-      ta.setRangeText(insertion, at, ta.selectionEnd, "end");
+      const at = dropOffset !== null && dropOffset <= ta.value.length ? dropOffset : ta.selectionStart;
+      ta.setRangeText(insertion, at, at, "end");
       S.pageText = ta.value; S.pageDirty = true;
     } else if (insertion) {
       S.pageText += (S.pageText.endsWith("\n") ? "" : "\n") + insertion; S.pageDirty = true;
@@ -1198,7 +1228,7 @@ async function installFileDrop() {
       else if (p?.type === "leave") document.body.classList.remove("drag-over");
       else if (p?.type === "drop") {
         document.body.classList.remove("drag-over");
-        importDroppedPaths(p.paths ?? []).catch((e: any) => toast(`Import failed: ${e?.message ?? e}`));
+        importDroppedPaths(p.paths ?? [], p.position).catch((e: any) => toast(`Import failed: ${e?.message ?? e}`));
       }
     });
     S.dropReady = true;

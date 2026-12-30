@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { completionsFor, applyCompletion, expandSnippet, relrefTarget } from "../.build/complete.js";
+import { completionsFor, applyCompletion, expandSnippet, relrefTarget, shortcodeHint } from "../.build/complete.js";
 
 const PAGES = [
   { title: "Hello World", path: "content/posts/hello.md" },
@@ -49,6 +49,26 @@ test("{{ lists site shortcodes before built-ins and filters as you type", () => 
   assert.ok(all.items.some((i) => i.label === "figure"));
   const filtered = completionsFor("x {{ you", {});
   assert.deepEqual(filtered.items.map((i) => i.label), ["youtube"]);
+});
+
+test("site shortcode hints list the parameters the template reads via .Get", () => {
+  const ctx = completionsFor("x {{ fig", {
+    shortcodes: ["figure", "badge"],
+    shortcodeParams: { figure: ["src", "alt", "#0"], badge: ["label"] },
+  });
+  assert.equal(ctx.items[0].label, "figure");
+  assert.equal(ctx.items[0].hint, "site shortcode · src, alt, #0");
+  const named = completionsFor("x {{ bad", { shortcodes: ["badge"], shortcodeParams: { badge: ["label"] } });
+  assert.equal(named.items[0].hint, "site shortcode · label");
+  // No .Get in the template -> plain hint; built-ins keep their own hints.
+  assert.equal(shortcodeHint([]), "site shortcode");
+  assert.equal(shortcodeHint(undefined), "site shortcode");
+  const builtin = completionsFor("x {{ you", {});
+  assert.equal(builtin.items[0].hint, "YouTube video id");
+  // Accepting a shortcode with params still inserts the bare shortcode; the caret lands after it.
+  const out = applyCompletion("x {{ fig", 8, ctx, ctx.items[0]);
+  assert.equal(out.text, "x {{< figure >}}");
+  assert.equal(out.caret, out.text.length);
 });
 
 test("dot queries complete template snippets and completed shortcodes do not trigger", () => {

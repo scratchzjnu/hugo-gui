@@ -116,6 +116,14 @@ pub fn build_args(opts: &BuildOptions) -> Result<Vec<String>> {
     Ok(args)
 }
 
+/// PATH with Hugo's directory prepended, so a Dart Sass downloaded next to Hugo is
+/// discoverable by every Hugo invocation (server, check build, publish builds).
+pub fn path_with_hugo_dir(hugo_path: &str) -> String {
+    let dir = Path::new(hugo_path).parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+    let current = std::env::var("PATH").unwrap_or_default();
+    if dir.is_empty() { current } else { format!("{dir}:{current}") }
+}
+
 pub fn format_command(hugo: &Path, args: &[String]) -> String {
     let mut s = hugo.to_string_lossy().to_string();
     for a in args {
@@ -134,6 +142,15 @@ pub fn format_command(hugo: &Path, args: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn path_with_hugo_dir_prepends_the_hugo_directory() {
+        let p = path_with_hugo_dir("/tmp/hugokit-bin/hugo");
+        assert!(p.starts_with("/tmp/hugokit-bin:"), "got {p}");
+        // A bare command name has no directory to prepend; PATH must not gain an empty entry.
+        let bare = path_with_hugo_dir("hugo");
+        assert!(!bare.starts_with(':'));
+    }
 
     #[test]
     fn server_args_include_local_base_url() {

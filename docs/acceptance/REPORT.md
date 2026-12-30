@@ -8,15 +8,15 @@
 
 | 检查 | 命令 | 结果 |
 | --- | --- | --- |
-| 单元测试 | `cd src-tauri && cargo test --lib` | 108 passed, 0 failed |
+| 单元测试 | `cd src-tauri && cargo test --lib` | 114 passed, 0 failed |
 | 集成测试（真实 Hugo） | `cargo test --test integration` | 4 passed（探测、Starter 建站并构建、隔离 Check 评分、Server 起停 + HTTP 探活） |
 | 资源回归测试 | `cargo test --test tray_icon_decode` | 1 passed（内嵌托盘 PNG 解码为 22×22 RGBA） |
 | Lint | `cargo clippy --all-targets` | 0 warning |
 | 前端类型 | `cd ui && npx tsc --noEmit` | 通过 |
-| 前端产物 | `npm run build` | `ui/dist` 生成（JS ≈ 91.5 KB，CSS ≈ 9.8 KB） |
-| 前端单测 | `cd ui && npm test` | 8 passed（`tests/complete.test.mjs`：`[[` 页面链接、`{{` 站点短代码/内置短代码/模板片段、relref 归一化、接受与光标位） |
+| 前端产物 | `npm run build` | `ui/dist` 生成（JS ≈ 92.9 KB，CSS ≈ 9.8 KB） |
+| 前端单测 | `cd ui && npm test` | 12 passed（`tests/complete.test.mjs` 9：`[[` 页面链接、`{{` 站点短代码/内置短代码/模板片段、短代码参数提示、relref 归一化、接受与光标位；`tests/drop.test.mjs` 3：拖放坐标换算、光标范围换算、按落点插入） |
 
-单测分布（2026-12-30 第四轮补充后，共 108）：app 19（platform 4 / update 5 / urlscheme 5 / reference 2 / diagnostics 1 / qr 2）、check 18（fixes 12 / health 6）、config 6、content 19（frontmatter 4 / media 4 / pages 11 含 op_tests 5）、domain 11（paths 2 / site 3 / snapshot 4 / starter 2）、hugo 13、publish 22（cancel 2 / github 9 / manifest 4 / sftp 5 / tests 2）。
+单测分布（2026-12-30 第五轮补充后，共 114）：app 19（platform 4 / update 5 / urlscheme 5 / reference 2 / diagnostics 1 / qr 2）、check 18（fixes 12 / health 6）、config 6、content 21（frontmatter 4 / media 4 / pages 13 含 op_tests 5）、domain 11（paths 2 / site 3 / snapshot 4 / starter 2）、hugo 17（command 4 / detect 3 / install 6 / log 2 / server 2）、publish 22（cancel 2 / github 9 / manifest 4 / sftp 5 / tests 2）。
 
 逐条功能对照见 `docs/acceptance/PARITY.md`（F01–F12 每条目 → 代码位置 + 守护测试）。
 
@@ -85,11 +85,23 @@ ALL GREEN
 | F10 device flow / runs 轮询实跑 | `poll_device_token_raw` 抽出不写钥匙串的轮询；`poll_workflow_run` 抽出 runs 轮询；`api_base`/`oauth_base` 仅测试期可由 `HUGOKIT_GITHUB_API_BASE` / `HUGOKIT_GITHUB_OAUTH_BASE` 覆盖且只接受 `http://127.0.0.1:`；环境变量用例由 `ENV_LOCK` 串行 | 回环 HTTP 服务 + 真 curl：`device_flow_round_trip_over_http`（设备码→authorization_pending→slow_down→access_token）、`workflow_run_polling_follows_status_until_completion`、`workflow_run_polling_reports_failure_and_timeout` |
 | 一键复验 | `scripts/verify.sh` | 输出 `ALL GREEN`（108 + 4 + 1、前端 8、冒烟心跳 `boot-ok sites=1 pages=1 targets=0 crash=none drop=true dom=3224 selected=verify000001`、1313 端口首页/文章 200） |
 
+### 2.5 第五轮补齐与新增验证（关闭剩余简化项；适配 Hugo 0.170+ 发布结构）
+
+本轮实测发现官方发布结构已变更：GitHub Release v0.170.0 起取消 extended 版（单一二进制，`hugo.IsExtended` 恒为 false，`transpiler: libsass` 直接报错），macOS 不再发布 `.tar.gz`，只发 `hugo_<v>_darwin-universal.pkg`（0.173.2 资产清单经 GitHub API 实测：darwin 仅两个 `.pkg`）。原「只取 extended `.tar.gz`」的简化因此升级为必须修复的安装缺口。
+
+| 项 | 内容 | 验证 |
+| --- | --- | --- |
+| F01 `.pkg` 安装（无需 root） | `hugo/install.rs`：`macos_asset_candidates` 六候选按序取第一个存在资产（extended tar.gz → extended pkg → `hugo_<v>_darwin-universal.pkg` → 非 extended tar.gz），`MacPackage::from_name` 判断类型；`extract_binary_from_pkg` 用 `/usr/sbin/pkgutil --expand-full` 在临时目录解包，仅接受 `Payload` 下名为 `hugo` 的普通文件，复制后 chmod 755、重命名；下载 `--max-time 1800 --retry 3 --retry-delay 2`。 | `macos_asset_prefers_extended_targz_then_falls_back_to_pkg`（0.160.1 选 extended tar.gz；0.173.2 选 `hugo_0.173.2_darwin-universal.pkg`；无 macOS 资产返回 None）；`extracts_binary_from_pkg_without_root`（`pkgbuild` 现场构造 flat pkg，`pkgutil --expand-full` 提取、执行 `hugo version` 断言、缺二进制的包被拒） |
+| F01 Dart Sass 按需自动补齐 | `ensure_sass_for_site`：站点含 `.scss`/`.sass`（扫项目与 themes，跳过 `.git`/`node_modules`/`public`/`resources`/`.hugokit`，深度 8）且 `has_dart_sass` 为假时调用 `ensure_dart_sass`；在 `start_server`（`spawn_blocking`）、`run_check_cmd`、`publish_one` 前调用，失败不阻断。`path_with_hugo_dir` 移入 `hugo/command.rs` 并在服务、Check 隔离构建、GitHub BuiltSiteBranch 构建、Host 发布构建四处 Hugo 调用注入 PATH，使下载到 Hugo 同目录的 `sass` 可被发现。UI 安装 Hugo 后调用 `hugo_ensure_sass`。 | `site_needs_sass_only_when_scss_or_sass_sources_exist`（纯 CSS 站 false；`node_modules`/`public` 下 `.scss` 不计；主题 `assets/scss` 与项目 `assets/sass` 为 true）；`path_with_hugo_dir_prepends_the_hugo_directory`；全套真实 Hugo 集成测试与冒烟保持通过 |
+| F04 短代码参数提示 | `pages::shortcode_params` 解析模板内 `.Get "name"` / `.Get N`（出现顺序去重）；`site_shortcode_specs` 汇总名称与参数（项目 layouts 覆盖主题，主题按名排序）；`site_completions_cmd` 下发 `params`（位置参数 `#0`）；`ui/src/complete.ts` `shortcodeHint` → `site shortcode · src, alt, #0` | `shortcode_params_reads_named_and_positional_gets_in_order`、`site_shortcode_specs_prefers_project_layout_over_theme`；`complete.test.mjs` 新增参数提示用例 |
+| F05 拖图按指针落点插入 | `ui/src/drop.ts`：`dropPointInRect`（物理像素 ÷ `devicePixelRatio`，CSS 坐标必须落在编辑器矩形内，非法负载回退）、`caretIndexFromRange`（仅接受 textarea 或文本节点并钳制边界）；`main.ts` 在导入 await 前捕获 `caretRangeFromPoint`/`caretPositionFromPoint` 的光标偏移，插入用 `setRangeText(insertion, at, at)` | `tests/drop.test.mjs` 3 项：2x 换算与越界/非法负载回退；textarea/文本节点偏移与钳制、非文本元素回退；按指针偏移插入而非旧选区 |
+| 一键复验 | `scripts/verify.sh` | 输出 `ALL GREEN`（114 + 4 + 1、前端 12、冒烟心跳 `boot-ok sites=1 pages=1 targets=0 crash=none drop=true dom=3224 selected=verify000001`、1313 端口首页/文章 200） |
+
 ## 3. 功能清单对照（F01–F12）
 
 | 域 | 状态 | 说明与证据 |
 | --- | --- | --- |
-| F01 Hugo 探测与自动配置 | 完成 | 5 路径 + which、版本解析、Homebrew 优先安装或 GitHub extended 校验安装、Dart Sass；测试 `hugo::detect/install` + 集成 `detects_real_hugo_binary` |
+| F01 Hugo 探测与自动配置 | 完成 | 5 路径 + which、版本解析、Homebrew 优先安装或 GitHub 校验安装（extended `.tar.gz` 或 universal `.pkg` 无 root 解包，适配 0.170+ 取消 extended 版）、Dart Sass 下载并在服务/检查/发布前按需补齐；测试 `hugo::detect/install/command` + 集成 `detects_real_hugo_binary` |
 | F02 站点注册与创建 | 完成 | 配置识别、3 层监视扫描、Starter/Blank 建站、Git 导入、registry 持久化、路径越界防护；集成 `creates_starter_site_that_hugo_builds` |
 | F03 Server 管理 | 完成 | 端口冲突自动换端口、外部 server 观察、进程组清理、恢复上次运行；集成 `server_starts_serves_and_stops` + URL scheme 冒烟 |
 | F04 日志 | 完成 | 结构化日志、Errors 过滤、导出、`file:line:col` 解析；`hugo::log` |
@@ -114,7 +126,7 @@ ALL GREEN
 | Sparkle 式自动替换安装 | 部分 | 改为"检查→release notes→确认→下载 DMG 并打开"，由用户拖入 Applications；未签名应用不能静默自更 |
 | Sparkle appcast / 系统画像禁用 | 符合 | 更新检查仅带通用 User-Agent，无任何设备或用户标识 |
 
-第三轮关闭了原列 6 项未闭环；第四轮又关闭了「统计」中的 5 项（`[[`/`{{` 语义对齐与动态短代码、setext 大纲、文件夹递归导入、端口冲突询问模态、workflow 冲突双向修复），并让设备码流程与 runs 轮询对回环 HTTP 服务真跑。现存简化 4 处与联外网限制逐条列在 `PARITY.md` 末尾「统计」，不在本文重复；未实现功能缺口为 0 项。
+第三轮关闭了原列 6 项未闭环；第四轮又关闭了「统计」中的 5 项（`[[`/`{{` 语义对齐与动态短代码、setext 大纲、文件夹递归导入、端口冲突询问模态、workflow 冲突双向修复），并让设备码流程与 runs 轮询对回环 HTTP 服务真跑；第五轮关闭剩余 4 处简化中的 3 处（`.pkg` 安装、短代码参数提示、拖图指针落点），并为 Hugo 0.170+ 变更补齐 Dart Sass 注入与按需下载。现存的 1 处简化（Starter 用纯 CSS，不依赖 Sass）与联外网限制逐条列在 `PARITY.md` 末尾「统计」，不在本文重复；未实现功能缺口为 0 项。真实 `hugo_0.173.2_darwin-universal.pkg` 经本机代理下载速度过低未能在本轮完成整包实测（约 17 KB/s），`.pkg` 解包路径以 `pkgbuild` 生成的同结构 flat pkg 实测替代。
 
 ## 5. 打包
 

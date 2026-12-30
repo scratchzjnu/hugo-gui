@@ -7,7 +7,7 @@
     "dev": "vite --port 1420",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "tsc src/complete.ts --outDir .build --module esnext --target es2022 --skipLibCheck --moduleResolution bundler && node --test tests/complete.test.mjs"
+    "test": "tsc src/complete.ts src/drop.ts --outDir .build --module esnext --target es2022 --skipLibCheck --moduleResolution bundler && node --test tests/complete.test.mjs tests/drop.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2"
