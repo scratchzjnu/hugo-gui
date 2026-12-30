@@ -634,9 +634,9 @@ fn publish_one(state: &AppState, site_id: &str, target_id: &str, password: Optio
                 return Err(format!("Hugo build failed: {}", String::from_utf8_lossy(&out.stderr)));
             }
             let transport = sftp::SystemTransport { target: h.clone(), password, key_path: None };
-            let mut m = sftp::load_target_manifest(&root, &target_id);
+            let mut m = sftp::load_target_manifest(&root, target_id);
             let summary = sftp::publish_with_transport(&transport, &mut m, h, &build_dir).map_err(err)?;
-            sftp::persist_manifest(&root, &target_id, &m).map_err(err)?;
+            sftp::persist_manifest(&root, target_id, &m).map_err(err)?;
             Ok(json!({ "stage": "done", "summary": summary }))
         }
     }
