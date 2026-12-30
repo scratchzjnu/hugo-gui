@@ -230,7 +230,7 @@ Stop hook 仍指向「真实账号授权未验」，而用户卡在注册 OAuth 
 
 真实 run 52757481476 的 job 步骤（api.github.com 读得）：`build`: Set up job / checkout@v4 / Setup Hugo / Build / upload-pages-artifact@v3 / Post checkout / Complete job 全部 success；`deploy`: Set up job success、deploy-pages@v4 **failure**、Complete job success。即：生成的 workflow 已被 GitHub 正确解析并在 ubuntu runner 上真实构建出站点，剩下只有「开启 Pages」一步需要账号凭据（或在仓库 Settings → Pages → Source 选 GitHub Actions）。
 
-**设备码**：本轮用用户 Client ID 两次向真实 `github.com/login/device/code` 申请成功；第二次（修正后）user code `D032-B478` 已由 `open https://github.com/login/device` 打开授权页，测试在后台等账号持有人批准（批准后自动写 Keychain → `GET /user` 确认登录名 → 用真 token 跑 `prepare`（含 Pages API 开启）→ 推送 → 轮询到绿色 run）。PAT `ghp_c7UZ…` 仍被 api.github.com 以 `401 Bad credentials` 拒绝（已失效或复制错位，未写入任何地方）。
+**设备码**：本轮用用户 Client ID 两次向真实 `github.com/login/device/code` 申请成功；修正后在网络抖动（github.com 经代理偶发 curl 28 / HTTP2 framing / CONNECT 502）下重试拿到新 user code `174D-BA29`，已由 `open https://github.com/login/device` 打开授权页，测试在后台等账号持有人批准（批准后自动写 Keychain → `GET /user` 确认登录名 → 用真 token 跑 `prepare`（含 Pages API 开启）→ 推送 → 轮询到绿色 run）。PAT `ghp_c7UZ…` 仍被 api.github.com 以 `401 Bad credentials` 拒绝（已失效或复制错位，未写入任何地方）。
 
 **计数**：`lib` 144 passed + 6 ignored（publish 50，其中 github 33）；前端 node test 12 pass；`scripts/verify.sh` ALL GREEN（新增 3f 守卫）；`scripts/live-hosts/run.sh` 7 passed（`real_ssh_push_publishes_a_site_on_github` 与设备码授权测试默认 skip，单独以环境变量运行）。
 
