@@ -5,6 +5,9 @@
 //! - `publishes_incrementally_to_a_real_ftps_server` drives the app's own curl FTPS batch
 //!   against a local explicit-TLS FTP server (`scripts/live-hosts/ftps_server.py`,
 //!   pyftpdlib). A private CA is trusted through `CURL_CA_BUNDLE`.
+//! - `real_git_push_sends_the_token_to_an_authenticated_server` drives the app's own
+//!   authenticated push against a real git smart-HTTP server (git-http-backend behind
+//!   Basic auth, `scripts/live-hosts/git_auth_server.py`).
 //! - `real_github_actions_runs_api_reports_a_real_run` calls api.github.com itself
 //!   (unauthenticated read of a public repository's Actions runs).
 //!
@@ -17,7 +20,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hugokit_rs::publish::github::{
-    github_api, keychain_delete, keychain_load, keychain_store, load_github_token, poll_device_token, poll_workflow_run_for, start_device_flow, KEYCHAIN_ACCOUNT,
+    git_with_token, github_api, keychain_delete, keychain_load, keychain_store, load_github_token, poll_device_token, poll_workflow_run_for, start_device_flow,
+    KEYCHAIN_ACCOUNT,
 };
 use hugokit_rs::publish::manifest::SyncManifest;
 use hugokit_rs::publish::sftp::{publish_with_transport, test_connection, HostTarget, Protocol, SystemTransport, Transport};
@@ -160,7 +164,17 @@ fn real_github_actions_runs_api_reports_a_real_run() {
     // one real workflow file (`image.yml`) — the same way the app scopes to hugo-deploy.yml.
     let repo = "gohugoio/hugo";
     let workflow = "image.yml";
-    let runs = github_api("GET", &format!("/repos/{repo}/actions/workflows/{workflow}/runs?per_page=1"), "").expect("real api.github.com GET failed");
+    // Optional personal token: anonymous calls share the machine's IP quota (60/h), so a
+    // busy hour can exhaust it. HUGOKIT_LIVE_GITHUB_TOKEN lifts that limit for this check.
+    let token = env::var("HUGOKIT_LIVE_GITHUB_TOKEN").unwrap_or_default();
+    let runs = match github_api("GET", &format!("/repos/{repo}/actions/workflows/{workflow}/runs?per_page=1"), &token) {
+        Ok(v) => v,
+        Err(e) if token.is_empty() && e.to_string().contains("rate limit exceeded") => {
+            eprintln!("SKIPPED: anonymous api.github.com quota exhausted on this IP — set HUGOKIT_LIVE_GITHUB_TOKEN to run this check: {e}");
+            return;
+        }
+        Err(e) => panic!("real api.github.com GET failed: {e}"),
+    };
     let run = &runs["workflow_runs"][0];
     let sha = run["head_sha"].as_str().expect("workflow_runs[0].head_sha").to_string();
     let status = run["status"].as_str().unwrap_or("").to_string();
@@ -170,16 +184,16 @@ fn real_github_actions_runs_api_reports_a_real_run() {
     println!("newest {repo} {workflow} run: id={} sha={sha} status={status} conclusion={conclusion}", run["id"]);
 
     // A SHA that never ran must come back as "no run found" from the real API.
-    let none = poll_workflow_run_for(repo, workflow, "0000000000000000000000000000000000000000", "", 1, Duration::from_millis(0)).unwrap();
+    let none = poll_workflow_run_for(repo, workflow, "0000000000000000000000000000000000000000", &token, 1, Duration::from_millis(0)).unwrap();
     assert_eq!(none, "no run found");
 
     if status == "completed" {
-        let polled = poll_workflow_run_for(repo, workflow, &sha, "", 2, Duration::from_secs(1)).unwrap();
+        let polled = poll_workflow_run_for(repo, workflow, &sha, &token, 2, Duration::from_secs(1)).unwrap();
         let expected = if conclusion == "success" { "success".to_string() } else { format!("failed ({conclusion})") };
         assert_eq!(polled, expected);
     } else {
         // Still running: one polling attempt must not claim completion.
-        let polled = poll_workflow_run_for(repo, workflow, &sha, "", 1, Duration::from_millis(0)).unwrap();
+        let polled = poll_workflow_run_for(repo, workflow, &sha, &token, 1, Duration::from_millis(0)).unwrap();
         assert_eq!(polled, "no run found", "an in-progress run is reported as unresolved");
     }
 
@@ -187,7 +201,7 @@ fn real_github_actions_runs_api_reports_a_real_run() {
     assert_eq!(hugokit_rs::publish::github::WORKFLOW_FILE_NAME, "hugo-deploy.yml");
 
     // A workflow file that does not exist: the real API answers 404 and the error surfaces.
-    let err = github_api("GET", &format!("/repos/{repo}/actions/workflows/no-such-workflow-xyz.yml/runs?per_page=1"), "").unwrap_err().to_string();
+    let err = github_api("GET", &format!("/repos/{repo}/actions/workflows/no-such-workflow-xyz.yml/runs?per_page=1"), &token).unwrap_err().to_string();
     assert!(err.contains("404"), "unexpected error: {err}");
 }
 
@@ -253,4 +267,56 @@ fn github_device_flow_authorizes_a_real_account() {
 
     // The token stays in the Keychain exactly as after a normal in-app sign-in.
     println!("authorized as {login}; token stored in the login Keychain (service hugokit-rs, account {KEYCHAIN_ACCOUNT}); had_token_before={had_token}");
+}
+
+/// The authenticated push leg of GitHub Pages publishing, exercised against a real git
+/// smart-HTTP server (git-http-backend behind Basic auth). Covers what the API mocks never
+/// could: git accepts the app's inline credential helper reply and does send the token, a
+/// wrong token is refused rather than silently ignored, and the commit reaches the server.
+#[test]
+#[ignore = "live: pushes to a loopback git smart-HTTP server that demands Basic auth"]
+fn real_git_push_sends_the_token_to_an_authenticated_server() {
+    let port = required("HUGOKIT_LIVE_GIT_PORT");
+    let root = PathBuf::from(required("HUGOKIT_LIVE_GIT_ROOT"));
+    let token = required("HUGOKIT_LIVE_GIT_TOKEN");
+    let log = PathBuf::from(required("HUGOKIT_LIVE_GIT_LOG"));
+    let bare = root.join("repo.git");
+    let bare = bare.to_str().unwrap();
+
+    let work = tempfile::tempdir().unwrap();
+    let run = |dir: &Path, args: &[&str]| {
+        let out = std::process::Command::new("git").current_dir(dir).args(args).output().unwrap();
+        assert!(out.status.success(), "git {:?}: {}", args, String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    run(work.path(), &["init", "-q", "-b", "main"]);
+    run(work.path(), &["config", "user.email", "live@example.test"]);
+    run(work.path(), &["config", "user.name", "Live Test"]);
+    write(work.path(), "content/index.md", "---\ntitle: pushed by hugokit\n---\nhello\n");
+    write(work.path(), ".github/workflows/hugo-deploy.yml", "name: Deploy\n");
+    run(work.path(), &["add", "-A"]);
+    run(work.path(), &["commit", "-q", "-m", "live push"]);
+    let head = run(work.path(), &["rev-parse", "HEAD"]);
+    let url = format!("http://127.0.0.1:{port}/repo.git");
+
+    // Wrong token: the server answers 401. The helper's username must still be offered —
+    // a helper reply without a username fails before any credential reaches the server.
+    let denied = git_with_token(work.path(), &["push", &url, "HEAD:refs/heads/main"], Some("gho_wrong_token"));
+    let denied = denied.expect_err("a wrong token must not push");
+    let seen = fs::read_to_string(&log).unwrap();
+    assert!(seen.contains("USER=x-access-token AUTH_OK=0"), "git never offered the helper's username: {seen} (push error: {denied})");
+    assert!(!seen.contains(&token), "token leaked into the request log");
+    let branches = run(&root, &["--git-dir", bare, "for-each-ref", "refs/heads"]);
+    assert!(!branches.contains("refs/heads/main"), "a rejected push must leave the branch untouched: {branches}");
+
+    // Right token: git authenticates through the inline helper and the commit lands.
+    git_with_token(work.path(), &["push", &url, "HEAD:refs/heads/main"], Some(&token)).expect("authenticated push");
+    let seen = fs::read_to_string(&log).unwrap();
+    assert!(seen.contains("AUTH_OK=1"), "server never saw a valid credential: {seen}");
+    assert!(!seen.contains(&token), "token leaked in clear text: {seen}");
+    assert_eq!(run(&root, &["--git-dir", bare, "rev-parse", "refs/heads/main"]), head);
+    let tree = run(&root, &["--git-dir", bare, "ls-tree", "-r", "--name-only", "main"]);
+    assert!(tree.contains(".github/workflows/hugo-deploy.yml"), "workflow missing from pushed tree: {tree}");
+    assert!(tree.contains("content/index.md"), "content missing from pushed tree: {tree}");
+    println!("authenticated push landed {head} on the loopback git server");
 }

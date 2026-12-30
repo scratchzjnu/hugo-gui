@@ -8,8 +8,8 @@
 
 | 检查 | 命令 | 结果 |
 | --- | --- | --- |
-| 单元测试 | `cd src-tauri && cargo test --lib` | 123 passed, 0 failed, 6 ignored（6 个 `#[ignore]` 手动测试全部已在本机跑通：真实 `.pkg` 解包、Dart Sass 联网下载安装、Dart Sass 装到系统 Hugo 旁、真实 GitHub OAuth 两端点 404 探测（设备码 + 轮询腿）、真实通知横幅） |
-| 实机联外/联远端测试（opt-in） | `HUGOKIT_LIVE_PYTHON=<venv python> scripts/live-hosts/run.sh`（即 `cargo test --test live_hosts -- --ignored`）；另有 `cargo test --lib publish::github::tests::real_github -- --ignored`（真实 OAuth 两端点） | 4 passed：真实 SFTP 服务器增量发布、真实显式 TLS FTP 服务器增量发布（含 53 文件分批）、真实 `api.github.com` Actions run 轮询、真实登录钥匙串 token 往返；第 5 个 `github_device_flow_authorizes_a_real_account` 保留为人工验收（见 §4） |
+| 单元测试 | `cd src-tauri && cargo test --lib` | 127 passed, 0 failed, 6 ignored（6 个 `#[ignore]` 手动测试全部已在本机跑通：真实 `.pkg` 解包、Dart Sass 联网下载安装、Dart Sass 装到系统 Hugo 旁、真实 GitHub OAuth 两端点 404 探测（设备码 + 轮询腿）、真实通知横幅） |
+| 实机联外/联远端测试（opt-in） | `HUGOKIT_LIVE_PYTHON=<venv python> scripts/live-hosts/run.sh`（即 `cargo test --test live_hosts -- --ignored`）；另有 `cargo test --lib publish::github::tests::real_github -- --ignored`（真实 OAuth 两端点） | 5 passed：真实 SFTP 服务器增量发布、真实显式 TLS FTP 服务器增量发布（含 53 文件分批）、真实 `git-http-backend` + Basic 认证下的带令牌 `git push`（第九轮新增）、真实 `api.github.com` Actions run 轮询（可选 `HUGOKIT_LIVE_GITHUB_TOKEN`，匿名 IP 配额耗尽时明示 SKIPPED 而非假绿）、真实登录钥匙串 token 往返；第 6 个 `github_device_flow_authorizes_a_real_account` 保留为人工验收（见 §4） |
 | 集成测试（真实 Hugo） | `cargo test --test integration` | 4 passed（探测、Starter 建站并构建、隔离 Check 评分、Server 起停 + HTTP 探活） |
 | 资源回归测试 | `cargo test --test tray_icon_decode` | 1 passed（内嵌托盘 PNG 解码为 22×22 RGBA） |
 | Lint | `cargo clippy --all-targets` | 0 warning |
@@ -17,7 +17,7 @@
 | 前端产物 | `npm run build` | `ui/dist` 生成（JS ≈ 92.9 KB，CSS ≈ 9.8 KB） |
 | 前端单测 | `cd ui && npm test` | 12 passed（`tests/complete.test.mjs` 9：`[[` 页面链接、`{{` 站点短代码/内置短代码/模板片段、短代码参数提示、relref 归一化、接受与光标位；`tests/drop.test.mjs` 3：拖放坐标换算、光标范围换算、按落点插入） |
 
-单测分布（2026-12-30 第八轮补充后，共 129 = 123 passed + 6 ignored）：app 20（platform 5 含 1 ignored / update 5 / urlscheme 5 / reference 2 / diagnostics 1 / qr 2）、check 18（fixes 12 / health 6）、config 6、content 21（frontmatter 4 / media 4 / pages 13 含 op_tests 5）、domain 11（paths 2 / site 3 / snapshot 4 / starter 2）、hugo 22（command 4 / detect 3 / install 11 含 2 ignored / log 2 / server 2）、publish 31（cancel 2 / github 15 含 2 ignored / manifest 4 / sftp 8 / tests 2）；另 `tests/live_hosts.rs` 5 个 `#[ignore]` 实机测试（4 个经 run.sh 自动执行通过）。
+单测分布（2026-12-30 第九轮补充后，共 133 = 127 passed + 6 ignored）：app 20（platform 5 含 1 ignored / update 5 / urlscheme 5 / reference 2 / diagnostics 1 / qr 2）、check 18（fixes 12 / health 6）、config 6、content 21（frontmatter 4 / media 4 / pages 13 含 op_tests 5）、domain 11（paths 2 / site 3 / snapshot 4 / starter 2）、hugo 22（command 4 / detect 3 / install 11 含 2 ignored / log 2 / server 2）、publish 35（cancel 2 / github 19 含 2 ignored / manifest 4 / sftp 8 / tests 2）；另 `tests/live_hosts.rs` 6 个 `#[ignore]` 实机测试（5 个经 run.sh 自动执行通过）。
 
 逐条功能对照见 `docs/acceptance/PARITY.md`（F01–F12 每条目 → 代码位置 + 守护测试）。
 
@@ -138,7 +138,7 @@ ALL GREEN
 4. **`github_api` 无 token 也发 `Authorization: Bearer`（空值）且无重试**：改为空 token 不发该头（公共只读端点可用），并加 `--retry 3 --retry-delay 2`（首次实跑经本机代理遇瞬时 502，重试后成功）。 `curl_post`（设备码/轮询）同加 `--retry 3 --retry-delay 2 --retry-all-errors`。
 5. **Actions run 轮询不分 workflow**：实跑遇到同一提交并行两个 workflow（Test in_progress / Build Docker image completed），`actions/runs?head_sha=` 返回的是所有 workflow 的混合列表，首条未必是 Hugo 部署（会报错对象或假超时）。改为 workflow 作用域轮询 `poll_workflow_run_for`（`/repos/{repo}/actions/workflows/hugo-deploy.yml/runs?head_sha=`），`poll_workflow_run` 固定用 `WORKFLOW_FILE_NAME`；`workflow_polling_is_scoped_to_the_managed_workflow_file` 断言实际请求路径。
 
-**仍需人工的一项**：真实 GitHub OAuth App 的设备码授权。设备码只发给已注册的 OAuth App，批准须账号持有人在浏览器完成，本机没有 `HUGOKIT_GITHUB_CLIENT_ID`。已备好人工验收命令：`HUGOKIT_GITHUB_CLIENT_ID=<client id> cargo test --test live_hosts -- --ignored github_device_flow_authorizes_a_real_account --nocapture`，依次执行应用自身的 `start_device_flow`（打印 user code 与 `https://github.com/login/device`）→ `poll_device_token`（写入 Keychain）→ `github_api GET /user` 确认登录名。授权之后的推送与写入 workflow 同需该 token。
+**仍需人工的一项**：真实 GitHub OAuth App 的设备码授权。设备码只发给已注册的 OAuth App，批准须账号持有人在浏览器完成，本机没有 `HUGOKIT_GITHUB_CLIENT_ID`（第九轮已把授权之后的推送机制单独做实：见 §2.9 与 §4）。已备好人工验收命令：`HUGOKIT_GITHUB_CLIENT_ID=<client id> cargo test --test live_hosts -- --ignored github_device_flow_authorizes_a_real_account --nocapture`，依次执行应用自身的 `start_device_flow`（打印 user code 与 `https://github.com/login/device`）→ `poll_device_token`（写入 Keychain）→ `github_api GET /user` 确认登录名。授权之后的推送与写入 workflow 同需该 token。
 
 **技能包配置复核（setup-matt-pocock-skills）**：`docs/agents/{issue-tracker,triage-labels,domain}.md`、`AGENTS.md` 的 `## Agent skills` 块、`GLOSSARY.md`、`docs/adr/0001–0004` 均在位；`.scratch/hugokit-replica/spec.md` 与 `issues/01–25` 共 25 份，全部带 `Status:` 行；`~/.workbuddy/skills/setup-matt-pocock-skills` 为指向 magpie 技能目录的软链（技能正文 `name: setup-matt-pocock-skills`）。`scripts/verify.sh` 新增 1c 步把上述检查固化，每次验收自动复核。
 
@@ -162,6 +162,28 @@ ALL GREEN
 | 填入占位 id `Ov23liTestClientId0001`，点 Sign in | 设置已落盘（`settings.json` 的 `github_client_id`），应用发真实请求到 `github.com/login/device/code`，toast 显示 `network error: GitHub returned HTTP 404: {"error":"Not Found"}`（`08-github-signin-real-404.jpg`）——UI → 设置 → Rust → 真实 github.com → 错误回显整条链路打通 |
 
 实测后已把测试用 client id 从 `settings.json` 清除、退出应用，未写入任何 GitHub token（`security find-generic-password -a github-token -s hugokit-rs` 无该项）。另修了一处测试自身的偶发失败：`hugo::server::tests::finds_ports_and_conflicts` 在 `drop(listener)` 之后断言「该端口已空闲」；并行测试也会绑临时端口，可能恰好拿到这个刚释放的端口，改为只断言应用自身契约（占用端口既非空闲、`next_free_port` 也跳过它）。
+
+### 2.9 第九轮：认证推送路径的两个真实缺陷（无凭据即可复现并修掉）
+
+Stop hook 指出设备码授权仍缺账号持有人的批准。批准之外的链路不等于已通：本轮不用任何凭据，直接把「拿到 token 之后」的代码路径按 git 的真实协议跑了一遍，发现**即使授权成功，推送也会在本地就失败**——此前所有推送测试都推本地裸仓库路径（`force_replace_gh_pages(bare_path)`），从未经过 `git_with_token` 的 HTTPS 凭据路径。
+
+| 缺陷 | 现象（实测） | 修复 |
+| --- | --- | --- |
+| 凭据助手缺 `username=` | 助手只回 `password=$GIT_TOKEN`；对 `https://github.com/<owner>/<repo>.git` 这种 URL 不带用户名，git 直接 `fatal: could not read Username for 'https://github.com': terminal prompts disabled`（退出 128），凭据根本没发出去 | `credential_helper()` 同时回 `username=x-access-token`（`TOKEN_USERNAME`）与 `password=$GIT_TOKEN`；`git_with_token` 公开以便联测直接驱动 |
+| `-c` 选项在子命令之后 | `cmd.args(args)` 先写入 `push <url> <refspec>`，随后追加 `-c credential.helper=…`，git 把 `-c` 当成 `push` 的参数，直接打印 usage 退出 | 带 token 时先写 `-c` 再写 args（`cmd.args(["-c", …]); cmd.args(args);`） |
+| 无 git 身份时提交即败 | 全新 Mac 没有 `user.name`/`user.email`（或 `user.useConfigOnly=true`）时 `git commit` 报 `Author identity unknown`，发布停在第一步 | 提交前 `git_has_identity`；无身份时用 `-c user.name=HugoKit RS -c user.email=hugokit@users.noreply.github.com` 回退（`commit_args`），用户自己的身份优先不变 |
+| API 错误只剩状态码 | `curl --fail` 丢弃响应体：匿名配额耗尽时只显示 `curl: (22) … error: 403`，看不出是限流 | `github_api` 改 `--fail-with-body` 并把响应体拼进错误：`curl: (22) … 403: {"message":"API rate limit exceeded …"}` |
+
+**新增验证**
+
+- 单测（github 17 passed + 2 ignored）：`credential_helper_answers_git_with_a_username_and_the_token`（用 **git 自己的** `git credential fill` 协议断言回出 `username=x-access-token` 与 `password=…`，并断言非 `get` 查询不输出）；`git_with_token_passes_its_options_before_the_subcommand`（经 `config --get credential.helper` 看到注入的助手、`rev-parse` 正常返回 true；无 token 时不动用户配置）；`github_api_error_carries_githubs_own_explanation`（回环 403 + JSON 体进错误且不泄 token）；`publish_commit_falls_back_when_git_has_no_identity`（`HOME`/`GIT_CONFIG_GLOBAL=/dev/null` + `user.useConfigOnly=true` 复现 `Author identity unknown`，回退参数下提交成功且作者为 HugoKit RS，有身份时参数原样 `commit -q -m`）。
+- 实机联测（`tests/live_hosts.rs::real_git_push_sends_the_token_to_an_authenticated_server`，`scripts/live-hosts/git_auth_server.py` + 真 `git http-backend`，Basic 认证）：**错 token** → 401，服务端日志 `USER=x-access-token AUTH_OK=0`、分支未被创建；**对 token** → `AUTH_OK=1` 推送成功，bare 仓 `refs/heads/main` 等于本地 HEAD，树含 `content/index.md` 与 `.github/workflows/hugo-deploy.yml`，日志无明文 token。该测试第一个版本就抓出了上面的 `-c` 位置缺陷（此前单测只验助手字符串，验不到 argv）。
+- `scripts/verify.sh` 新增 3c 步守卫（助手必须同时回 username 与 password；`-c` 必须先于 args）。`docs/QUALITY-GATES.md` 增 L11。
+- 联测对匿名配额的处理：`real_github_actions_runs_api_reports_a_real_run` 支持 `HUGOKIT_LIVE_GITHUB_TOKEN`（提升配额）；未设且 IP 匿名 60/h 耗尽时打印 `SKIPPED: …` 并返回（本轮实测一次真实耗尽：报错体已可读，重置后重跑通过，run === 52746698272，`conclusion=action_required` → 轮询结果 `failed (action_required)`）。
+
+**实跑结果**：`scripts/verify.sh` ALL GREEN（lib 127 passed + 6 ignored、integration 4、frontend 12、clippy 0）；`scripts/live-hosts/run.sh` **5 passed**（+ 1 人工项）；`cargo test --lib publish::github::tests::` 17 passed + 2 ignored。`publish::github` 19 测试。
+
+**仍缺什么**：GitHub 只为已注册 OAuth App 发设备码，账号持有人必须在浏览器批准。用户已开始注册 OAuth App（问过 Redirect URI）；拿到 Client ID 后在应用 Settings → GitHub 区粘贴并 Sign in，token 入钥匙串即可继续跑真实推送 / 写 workflow。`github_device_flow_authorizes_a_real_account` 仍保留为人工验收。
 
 ## 3. 功能清单对照（F01–F12）
 
@@ -187,12 +209,12 @@ ALL GREEN
 | 窗口像素截图 | 已取得 | 本机存在 Aqua 会话（前几轮误判为无显示器）。`docs/acceptance/screenshots/` 7 张真实截图：编辑器、SCSS Starter 分栏预览、Check 评分、Site 配置、媒体库、Reference 对话框、通知横幅；见 §2.6 |
 | 菜单栏图标视觉状态 | 未单独截图 | 已能截图，但本轮未单独截取菜单栏托盘图标；图标解码、菜单构建、状态切换有 `app::platform` 单测与 tray_icon_decode 集成测试 |
 | 原生通知弹窗 | 已实际弹出 | 本机真实弹出横幅并截图（`07-notification-banner.jpg`）；`#[ignore]` 测试 `posts_a_real_notification_banner` 通过；另有 `applescript_for_notification` 转义单测 + `NotificationSettings` 门控单测 |
-| GitHub OAuth device flow 与真实远端推送 | 应用内登录入口已实机验证到真实 github.com；账号授权需用户自己的 OAuth App | 真实 `github.com/login/device/code` 对占位 client_id 回 `HTTP 404 {"error":"Not Found"}` 且错误体透传（`real_github_device_endpoint_rejects_unknown_client`）；真实登录钥匙串 token 写入/轮换/删除实跑通过（`keychain_round_trips_the_github_token`）；真实 `api.github.com` 的 Actions run 轮询实跑通过（`real_github_actions_runs_api_reports_a_real_run`，§2.7）。§2.8：登录已做成设置页可用（client id 存 `settings.json`，真窗口实测到真实 github.com 的 404 回显；`GET /user` 取登录名、toast 可见性缺陷修复）。设备码只发给已注册 OAuth App，批准须账号持有人在浏览器完成——本机没有已注册的 OAuth App client id，已备一键人工验收 `github_device_flow_authorizes_a_real_account`（`HUGOKIT_GITHUB_CLIENT_ID=<client id>`）；授权后的推送/写 workflow 同需该 token |
+| GitHub OAuth device flow 与真实远端推送 | 应用内登录入口已实机验证到真实 github.com；账号授权需用户自己的 OAuth App | 真实 `github.com/login/device/code` 对占位 client_id 回 `HTTP 404 {"error":"Not Found"}` 且错误体透传（`real_github_device_endpoint_rejects_unknown_client`）；真实登录钥匙串 token 写入/轮换/删除实跑通过（`keychain_round_trips_the_github_token`）；真实 `api.github.com` 的 Actions run 轮询实跑通过（`real_github_actions_runs_api_reports_a_real_run`，§2.7）。§2.8：登录已做成设置页可用（client id 存 `settings.json`，真窗口实测到真实 github.com 的 404 回显；`GET /user` 取登录名、toast 可见性缺陷修复）。设备码只发给已注册 OAuth App，批准须账号持有人在浏览器完成——本机没有已注册的 OAuth App client id，已备一键人工验收 `github_device_flow_authorizes_a_real_account`（`HUGOKIT_GITHUB_CLIENT_ID=<client id>`）；授权后的推送/写 workflow 同需该 token。**第九轮**：授权之后才会走到的带 token 推送路径，已按 git 真实凭据协议单独做实——`git_with_token` 修掉凭据助手缺 `username=` 与 `-c` 选项在子命令之后两个必败缺陷（§2.9），并在真 `git-http-backend` + Basic 认证下以错/对 token 两路实跑（`real_git_push_sends_the_token_to_an_authenticated_server`，run.sh 5 passed）；真实 github.com 上的账户授权与随后的真实写入仍未执行（只缺 Client ID + 浏览器批准） |
 | SFTP/FTP 真实远端上传 | 已对真实协议服务器实机通过 | §2.7：真实 SSH/SFTP 服务器（paramiko）与真实显式 TLS FTP 服务器（pyftpdlib）上，应用自身的 `sftp`/`curl` 路径完成增量三阶段、大批量（53 文件分 2 次登录）与删除，实跑暴露并修复 3 个真实缺陷（sftp 无 `mkdir -p`、FTP 删除后 HEAD 必败、主机密钥写入用户 `~/.ssh/known_hosts`）。SFTP 口令登录（sshpass）本机未装，未执行 |
 | Sparkle 式自动替换安装 | 部分 | 改为"检查→release notes→确认→下载 DMG 并打开"，由用户拖入 Applications；未签名应用不能静默自更 |
 | Sparkle appcast / 系统画像禁用 | 符合 | 更新检查仅带通用 User-Agent，无任何设备或用户标识 |
 
-第三轮关闭了原列 6 项未闭环；第四轮关闭「统计」中 5 项；第五轮关闭剩余 4 处简化中的 3 处并为 Hugo 0.170+ 变更补齐 Dart Sass 注入与按需下载；第六轮关闭最后 1 处简化（Starter 改用 SCSS + Dart Sass，真实 Sass 2.3.0 装入并构建通过），并以真实窗口截图完成界面验收、修复 Split 预览 iframe 被 CSP+ATS 拦截的缺陷、实测原生通知横幅与真实 GitHub OAuth 端点 404。第七轮把剩余「需外网/远端」项实做：真实 `api.github.com` Actions run 轮询、真实 SFTP 与显式 TLS FTP 服务器上的增量发布、真实登录钥匙串 token 往返，均通过并修掉 5 个实机缺陷（§2.7），`verify.sh` 增 1c 步守卫技能包配置。第八轮补齐 GitHub 登录的应用内入口（client id 存设置、设置页 GitHub 区、按 `interval` 轮询、账号状态带登录名），并在真实窗口把「未配置」与「真实 github.com 404」两条路径实拍下来，同时修掉 toast 无重绘时不显示的缺陷（§2.8，`verify.sh` 3b 守卫）。现 **未实现功能缺口 0 项、明确简化 0 处**；唯一未执行项是需账号持有人在浏览器批准的真实 GitHub OAuth 设备码授权（人工验收命令已备），逐条列在 `PARITY.md` 末尾「统计」。
+第三轮关闭了原列 6 项未闭环；第四轮关闭「统计」中 5 项；第五轮关闭剩余 4 处简化中的 3 处并为 Hugo 0.170+ 变更补齐 Dart Sass 注入与按需下载；第六轮关闭最后 1 处简化（Starter 改用 SCSS + Dart Sass，真实 Sass 2.3.0 装入并构建通过），并以真实窗口截图完成界面验收、修复 Split 预览 iframe 被 CSP+ATS 拦截的缺陷、实测原生通知横幅与真实 GitHub OAuth 端点 404。第七轮把剩余「需外网/远端」项实做：真实 `api.github.com` Actions run 轮询、真实 SFTP 与显式 TLS FTP 服务器上的增量发布、真实登录钥匙串 token 往返，均通过并修掉 5 个实机缺陷（§2.7），`verify.sh` 增 1c 步守卫技能包配置。第八轮补齐 GitHub 登录的应用内入口（client id 存设置、设置页 GitHub 区、按 `interval` 轮询、账号状态带登录名），并在真实窗口把「未配置」与「真实 github.com 404」两条路径实拍下来，同时修掉 toast 无重绘时不显示的缺陷（§2.8，`verify.sh` 3b 守卫）。第九轮不开新功能，专查「拿到 token 之后」的代码路径：按 git 的真实凭据协议实测，发现并修掉 2 个使已授权推送**必然本地失败**的缺陷（凭据助手不回 `username=`、`-c` 选项写在子命令之后），另补无 git 身份时的提交回退与 API 错误体透传；新增 4 个单测 + 1 个真 `git-http-backend` Basic 认证推送联测，`verify.sh` 增 3c 守卫（§2.9）。现 **未实现功能缺口 0 项、明确简化 0 处**；唯一未执行项是需账号持有人在浏览器批准的真实 GitHub OAuth 设备码授权（人工验收命令已备；用户正在注册 OAuth App），逐条列在 `PARITY.md` 末尾「统计」。
 
 ## 5. 打包
 

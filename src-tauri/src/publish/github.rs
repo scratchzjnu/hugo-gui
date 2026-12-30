@@ -220,14 +220,19 @@ pub fn github_api(method: &str, path: &str, token: &str) -> Result<Value> {
         return Err(AppError::Invalid("refusing to send GitHub token to a non-loopback test endpoint".into()));
     }
     let mut cmd = Command::new("/usr/bin/curl");
-    cmd.args(["--fail", "--silent", "--show-error", "--max-time", "30", "--retry", "3", "--retry-delay", "2", "-X", method]);
+    // `--fail-with-body` keeps GitHub's own explanation on stdout for non-2xx answers:
+    // "HTTP 403: API rate limit exceeded …" tells the user what to do, a bare status code not.
+    cmd.args(["--fail-with-body", "--silent", "--show-error", "--max-time", "30", "--retry", "3", "--retry-delay", "2", "-X", method]);
     if !token.is_empty() {
         cmd.args(["-H", &format!("Authorization: Bearer {token}")]);
     }
     cmd.args(["-H", "Accept: application/vnd.github+json", "-H", "User-Agent: hugokit-rs", &url]);
     let out = cmd.output()?;
     if !out.status.success() {
-        return Err(AppError::Network(redact_token(&String::from_utf8_lossy(&out.stderr), token)));
+        let status_line = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let body = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let detail = if body.is_empty() { status_line } else { format!("{status_line}: {body}") };
+        return Err(AppError::Network(redact_token(&detail, token)));
     }
     serde_json::from_slice(&out.stdout).map_err(|e| AppError::Network(format!("GitHub API JSON: {e}")))
 }
@@ -281,6 +286,27 @@ fn run_git(dir: &Path, args: &[&str]) -> Result<String> {
         return Err(AppError::Command { cmd: format!("git {}", args.join(" ")), message: String::from_utf8_lossy(&out.stderr).to_string() });
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Author/committer identity used only when git cannot resolve one from the user's own
+/// configuration (a fresh Mac): `git commit` otherwise stops with "Author identity
+/// unknown" and the push never happens. A configured identity always takes precedence.
+const FALLBACK_GIT_IDENTITY: [&str; 4] = ["-c", "user.name=HugoKit RS", "-c", "user.email=hugokit@users.noreply.github.com"];
+
+fn git_has_identity(site_root: &Path) -> bool {
+    let name = run_git(site_root, &["config", "user.name"]).map(|v| !v.trim().is_empty()).unwrap_or(false);
+    let email = run_git(site_root, &["config", "user.email"]).map(|v| !v.trim().is_empty()).unwrap_or(false);
+    name && email
+}
+
+/// Arguments for the publish commit, with the fallback identity spliced in when needed.
+fn commit_args(has_identity: bool, message: &str) -> Vec<String> {
+    let mut args: Vec<String> = Vec::new();
+    if !has_identity {
+        args.extend(FALLBACK_GIT_IDENTITY.iter().map(|s| s.to_string()));
+    }
+    args.extend(["commit".to_string(), "-q".to_string(), "-m".to_string(), message.to_string()]);
+    args
 }
 
 pub const WORKFLOW_PATH: &str = ".github/workflows/hugo-deploy.yml";
@@ -396,15 +422,39 @@ pub fn assert_push_target(site_root: &Path, repo: &str) -> Result<()> {
     Ok(())
 }
 
-fn git_with_token(site_root: &Path, args: &[&str], token: Option<&str>) -> Result<String> {
+/// Username paired with a token in the credential helper. GitHub accepts any non-empty
+/// username when the password is a token; `x-access-token` is the documented one for
+/// installation/access tokens and works for OAuth and personal tokens as well.
+pub const TOKEN_USERNAME: &str = "x-access-token";
+
+/// The inline credential helper handed to git. It must answer the `get` query with both
+/// `username=` and `password=`: git refuses a helper reply that has no username for a URL
+/// without one ("could not read Username for 'https://github.com'"), which is exactly the
+/// shape of `https://github.com/<owner>/<repo>.git`. The secret travels in the environment
+/// (`GIT_TOKEN`), never on the command line, and the helper is the only credential helper
+/// configured for the call (`credential.helper=` clears system/global ones first).
+fn credential_helper() -> String {
+    format!("!f() {{ test \"$1\" = get && echo \"username={TOKEN_USERNAME}\" && echo \"password=$GIT_TOKEN\"; }}; f")
+}
+
+/// Run git in `site_root`, optionally authenticating with `token` through `credential_helper`.
+/// Callers must make sure the push target is github.com (`assert_push_target`).
+pub fn git_with_token(site_root: &Path, args: &[&str], token: Option<&str>) -> Result<String> {
     let mut cmd = Command::new("git");
-    cmd.current_dir(site_root).args(args);
-    if let Some(t) = token {
-        // Only ever supply the token via an inline credential helper scoped to github.com.
-        cmd.env("GIT_TERMINAL_PROMPT", "0");
-        let helper = "!f() { test \"$1\" = get && echo \"password=$GIT_TOKEN\"; }; f".to_string();
-        cmd.args(["-c", "credential.helper=", "-c", &format!("credential.helper={helper}")]);
-        cmd.env("GIT_TOKEN", t);
+    cmd.current_dir(site_root);
+    match token {
+        Some(t) => {
+            // Only ever supply the token via an inline credential helper. `-c` is a git
+            // option and must precede the subcommand: appended after `push <url> …` git
+            // reads it as a push flag and exits with the usage text.
+            cmd.env("GIT_TERMINAL_PROMPT", "0");
+            cmd.args(["-c", "credential.helper=", "-c", &format!("credential.helper={}", credential_helper())]);
+            cmd.args(args);
+            cmd.env("GIT_TOKEN", t);
+        }
+        None => {
+            cmd.args(args);
+        }
     }
     let out = cmd.output()?;
     if !out.status.success() {
@@ -426,7 +476,9 @@ pub fn publish_github_pages(site_root: &Path, target: &GitHubPagesTarget, token:
             let status = run_git(site_root, &["status", "--porcelain"])?;
             let msg = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
             if !status.is_empty() {
-                run_git(site_root, &["commit", "-q", "-m", &msg])?;
+                let args = commit_args(git_has_identity(site_root), &msg);
+                let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+                run_git(site_root, &refs)?;
                 steps.push("Committed changes".into());
             } else {
                 steps.push("Nothing new to commit".into());
@@ -569,6 +621,29 @@ mod tests {
     }
 
     #[test]
+    fn github_api_error_carries_githubs_own_explanation() {
+        use std::io::{Read, Write};
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // A 403 from api.github.com (anonymous rate limit exhausted) used to surface as
+        // "curl: (56) … error: 403" only; the JSON body names the cause and the fix.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf);
+            let body = r#"{"message":"API rate limit exceeded for 1.2.3.4.","documentation_url":"https://docs.github.com/rest"}"#;
+            let _ = stream.write_all(format!("HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).as_bytes());
+        });
+        std::env::set_var("HUGOKIT_GITHUB_API_BASE", format!("http://{addr}"));
+        let err = github_api("GET", "/repos/you/blog/actions/workflows/hugo-deploy.yml/runs", "gho_secret_value").unwrap_err().to_string();
+        std::env::remove_var("HUGOKIT_GITHUB_API_BASE");
+        handle.join().unwrap();
+        assert!(err.contains("403") && err.contains("API rate limit exceeded"), "{err}");
+        assert!(!err.contains("gho_secret_value"), "token leaked: {err}");
+    }
+
+    #[test]
     fn token_only_for_canonical_github() {
         assert!(token_allowed_url("https://github.com/a/b.git"));
         assert!(token_allowed_url("https://api.github.com/repos/a/b"));
@@ -632,10 +707,94 @@ mod tests {
         assert!(!redact_token(msg, "ghp_secret").contains("ghp_secret"));
     }
 
+    #[test]
+    fn credential_helper_answers_git_with_a_username_and_the_token() {
+        use std::io::Write;
+        // Regression: a helper printing only `password=` is refused by git for a URL that
+        // carries no username — which is exactly `https://github.com/<owner>/<repo>.git` — so
+        // every authenticated push died with "could not read Username for 'https://github.com'"
+        // before any credential was sent. `git credential fill` is git's own credential
+        // protocol and needs no network.
+        let mut child = Command::new("git")
+            .args(["-c", "credential.helper=", "-c", &format!("credential.helper={}", credential_helper()), "credential", "fill"])
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_TOKEN", "gho_unit_token_123")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.as_mut().unwrap().write_all(b"protocol=https\nhost=github.com\npath=you/blog.git\n\n").unwrap();
+        let out = child.wait_with_output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+        assert!(out.status.success(), "git credential fill failed: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(stdout.contains(&format!("username={TOKEN_USERNAME}")), "missing username: {stdout}");
+        assert!(stdout.contains("password=gho_unit_token_123"), "missing token: {stdout}");
+        // A non-`get` query (store/erase) must stay silent so nothing is echoed back to logs.
+        let erase = Command::new("git")
+            .args(["-c", "credential.helper=", "-c", &format!("credential.helper={}", credential_helper()), "credential", "reject"])
+            .env("GIT_TOKEN", "gho_unit_token_123")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut erase = erase;
+        erase.stdin.as_mut().unwrap().write_all(b"protocol=https\nhost=github.com\n\n").unwrap();
+        let out = erase.wait_with_output().unwrap();
+        assert!(String::from_utf8_lossy(&out.stdout).trim().is_empty(), "helper answered a non-get query");
+    }
+
     fn git(dir: &Path, args: &[&str]) -> String {
         let out = Command::new("git").current_dir(dir).args(args).output().unwrap();
         assert!(out.status.success(), "git {:?} failed: {}", args, String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    #[test]
+    fn git_with_token_passes_its_options_before_the_subcommand() {
+        let tmp = tempfile::tempdir().unwrap();
+        git(tmp.path(), &["init", "-q"]);
+        // Regression: the `-c credential.helper=…` options were appended after the caller's
+        // arguments, i.e. after `push <url> <refspec>`. git parsed them as push flags and
+        // exited with its usage text, so a signed-in publish never reached the remote.
+        let through = git_with_token(tmp.path(), &["config", "--get", "credential.helper"], Some("gho_tok")).unwrap();
+        assert!(through.contains("password=$GIT_TOKEN") && through.contains("username=x-access-token"), "{through}");
+        assert_eq!(git_with_token(tmp.path(), &["rev-parse", "--is-inside-work-tree"], Some("gho_tok")).unwrap(), "true");
+        // Without a token the subcommand runs unchanged and no helper is configured.
+        assert_eq!(git_with_token(tmp.path(), &["rev-parse", "--is-inside-work-tree"], None).unwrap(), "true");
+        // A tokenless call leaves the user's own git configuration alone.
+        let plain = git_with_token(tmp.path(), &["config", "--get", "credential.helper"], None).unwrap_or_default();
+        assert!(!plain.contains("$GIT_TOKEN"), "tokenless run picked up the inline helper: {plain}");
+    }
+
+    #[test]
+    fn publish_commit_falls_back_when_git_has_no_identity() {
+        let tmp = tempfile::tempdir().unwrap();
+        git(tmp.path(), &["init", "-q"]);
+        fs::write(tmp.path().join("index.md"), "hello").unwrap();
+        git(tmp.path(), &["add", "-A"]);
+        // A fresh Mac: no system/global identity. `user.useConfigOnly` exposes the failure
+        // mode publishing would hit instead of git guessing name@hostname silently.
+        let bare_env = |cmd: &mut Command| {
+            cmd.current_dir(tmp.path()).env("HOME", tmp.path()).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+            cmd.args(["-c", "user.useConfigOnly=true"]);
+        };
+        let mut plain = Command::new("git");
+        bare_env(&mut plain);
+        let out = plain.args(["commit", "-q", "--allow-empty", "-m", "plain"]).output().unwrap();
+        assert!(!out.status.success(), "expected git to demand an identity here");
+        let err = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(err.contains("Author identity unknown") || err.contains("Please tell me who you are"), "{err}");
+
+        let args = commit_args(false, "2026-12-30 12:00:00");
+        let mut cmd = Command::new("git");
+        bare_env(&mut cmd);
+        let out = cmd.args(&args).output().unwrap();
+        assert!(out.status.success(), "fallback commit failed: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(git(tmp.path(), &["log", "-1", "--format=%an <%ae>"]), "HugoKit RS <hugokit@users.noreply.github.com>");
+        assert_eq!(git(tmp.path(), &["log", "-1", "--format=%s"]), "2026-12-30 12:00:00");
+        // A configured identity is left untouched: no -c overrides are added.
+        assert_eq!(commit_args(true, "m"), vec!["commit", "-q", "-m", "m"]);
     }
 
     #[test]

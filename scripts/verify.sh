@@ -51,6 +51,19 @@ step "3b/5 toast visibility"
 grep -q 'el.style.display = S.toast ? "" : "none"' "$ROOT/ui/src/main.ts"
 check $? "renderToast toggles display (errors surfaced without a re-render)"
 
+step "3c/5 authenticated git push credential protocol"
+# L11 (from two real defects): git ignores a credential helper reply that has no username,
+# and git options must precede the subcommand. Either slip makes every signed-in push fail
+# before it reaches the remote — both caught only by a push over a real authenticating server.
+python3 - "$ROOT/src-tauri/src/publish/github.rs" <<'PY'
+import sys
+src = open(sys.argv[1]).read()
+helper = 'echo \\"username={TOKEN_USERNAME}\\" && echo \\"password=$GIT_TOKEN\\"'
+ordered = 'cmd.args(["-c", "credential.helper=", "-c", &format!("credential.helper={}", credential_helper())]);\n            cmd.args(args);'
+sys.exit(0 if helper in src and ordered in src else 1)
+PY
+check $? "credential helper answers username+password and -c precedes the subcommand"
+
 step "4/5 release build"
 (cd "$ROOT/src-tauri" && cargo build --release 2>&1 | tail -1)
 check $? "cargo build --release"
