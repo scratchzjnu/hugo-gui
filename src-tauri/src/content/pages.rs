@@ -214,15 +214,19 @@ pub fn search_pages(site_root: &Path, pages: &[Page], query: &str) -> Vec<Search
 }
 
 pub fn outline(body: &str) -> Vec<Heading> {
+    let lines: Vec<&str> = body.lines().collect();
     let mut headings = Vec::new();
     let mut in_fence = false;
-    for (idx, line) in body.lines().enumerate() {
+    let mut idx = 0;
+    while idx < lines.len() {
+        let line = lines[idx];
         let trimmed = line.trim_start();
         if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
             in_fence = !in_fence;
+            idx += 1;
             continue;
         }
-        if in_fence { continue; }
+        if in_fence { idx += 1; continue; }
         let hashes = trimmed.bytes().take_while(|b| *b == b'#').count();
         if hashes > 0 && hashes <= 6 && trimmed.as_bytes().get(hashes) == Some(&b' ') {
             headings.push(Heading {
@@ -230,9 +234,59 @@ pub fn outline(body: &str) -> Vec<Heading> {
                 text: trimmed[hashes..].trim().to_string(),
                 line: idx + 1,
             });
+            idx += 1;
+            continue;
         }
+        // Setext headings: a plain text line underlined by `===` (level 1) or `---` (level 2).
+        if let Some(next) = lines.get(idx + 1) {
+            let text = line.trim();
+            let underline = next.trim();
+            let is_eq = underline.len() >= 2 && underline.bytes().all(|b| b == b'=');
+            let is_dash = underline.len() >= 2 && underline.bytes().all(|b| b == b'-');
+            let plain = !text.is_empty()
+                && !line.starts_with("    ")
+                && !line.starts_with('\t')
+                && !text.starts_with('#')
+                && !text.starts_with('>')
+                && !text.starts_with('-')
+                && !text.starts_with('*')
+                && !text.starts_with('+')
+                && !text.starts_with('|')
+                && !text.starts_with("{{");
+            if plain && (is_eq || is_dash) {
+                headings.push(Heading { level: if is_eq { 1 } else { 2 }, text: text.to_string(), line: idx + 1 });
+                idx += 2;
+                continue;
+            }
+        }
+        idx += 1;
     }
     headings
+}
+
+/// Shortcode names available to the site: `layouts/shortcodes/*` plus every theme's.
+pub fn site_shortcodes(site_root: &Path) -> Vec<String> {
+    let mut names = std::collections::BTreeSet::new();
+    let mut dirs = vec![site_root.join("layouts/shortcodes")];
+    if let Ok(rd) = fs::read_dir(site_root.join("themes")) {
+        for entry in rd.flatten() {
+            dirs.push(entry.path().join("layouts/shortcodes"));
+        }
+    }
+    for dir in dirs {
+        if let Ok(rd) = fs::read_dir(&dir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if !p.is_file() { continue; }
+                if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                    if !stem.starts_with('.') {
+                        names.insert(stem.to_string());
+                    }
+                }
+            }
+        }
+    }
+    names.into_iter().collect()
 }
 
 /// Backlinks from `ref`/`relref` shortcodes and relative Markdown links to content files.
@@ -617,6 +671,28 @@ mod op_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn outline_recognises_setext_headings_only_when_underlined() {
+        let body = "# ATX\n\nSetext One\n==========\n\nSetext Two\n----------\n\nparagraph\n\n---\n\n- list item\n---\n";
+        let h = outline(body);
+        let titles: Vec<(usize, &str)> = h.iter().map(|x| (x.level, x.text.as_str())).collect();
+        assert_eq!(titles, vec![(1, "ATX"), (1, "Setext One"), (2, "Setext Two")], "got {titles:?}");
+        assert_eq!(h[1].line, 3);
+    }
+
+    #[test]
+    fn site_shortcodes_lists_layouts_and_themes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("layouts/shortcodes")).unwrap();
+        fs::create_dir_all(root.join("themes/ananke/layouts/shortcodes")).unwrap();
+        fs::write(root.join("layouts/shortcodes/notice.html"), "x").unwrap();
+        fs::write(root.join("layouts/shortcodes/.DS_Store"), "x").unwrap();
+        fs::write(root.join("themes/ananke/layouts/shortcodes/badge.html"), "x").unwrap();
+        fs::write(root.join("themes/ananke/layouts/shortcodes/.hidden"), "x").unwrap();
+        assert_eq!(site_shortcodes(root), vec!["badge".to_string(), "notice".to_string()]);
+    }
 
     #[test]
     fn outline_ignores_fenced_code_and_hashtags() {

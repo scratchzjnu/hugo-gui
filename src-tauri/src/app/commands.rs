@@ -373,6 +373,12 @@ pub fn outline_cmd(state: St<'_>, site_id: String, path: String) -> Result<Vec<p
 }
 
 #[tauri::command]
+pub fn site_completions_cmd(state: St<'_>, site_id: String) -> Result<Value, String> {
+    let root = state.site_root(&site_id).ok_or("site not found")?;
+    Ok(json!({ "shortcodes": pages::site_shortcodes(&root) }))
+}
+
+#[tauri::command]
 pub fn backlinks_cmd(state: St<'_>, site_id: String, path: String) -> Result<Vec<pages::Backlink>, String> {
     let root = state.site_root(&site_id).ok_or("site not found")?;
     pages::find_backlinks(&root, &path).map_err(err)

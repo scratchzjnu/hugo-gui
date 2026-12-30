@@ -216,17 +216,32 @@ fn reference_for(rel: &str, in_bundle: bool) -> String {
 pub fn import_dropped(site_root: &Path, sources: &[PathBuf], page_rel: Option<&str>) -> Result<Vec<ImportedMedia>> {
     let mut out = Vec::new();
     let in_bundle = page_rel.map(|p| Path::new(p).file_stem().and_then(|s| s.to_str()) == Some("index")).unwrap_or(false);
+    let dir = match page_rel {
+        Some(p) => image_drop_dir(p),
+        None => "static/media".to_string(),
+    };
     for src in sources {
-        if !src.is_file() {
+        // Folders are imported as a whole: every (non-hidden) file inside, recursively.
+        let mut files: Vec<PathBuf> = if src.is_dir() {
+            WalkDir::new(src)
+                .follow_links(false)
+                .into_iter()
+                .filter_entry(|e| !e.file_name().to_string_lossy().starts_with('.'))
+                .filter_map(|e| e.ok())
+                .filter(|e| e.file_type().is_file())
+                .map(|e| e.into_path())
+                .collect()
+        } else if src.is_file() {
+            vec![src.clone()]
+        } else {
             continue;
-        }
-        let dir = match page_rel {
-            Some(p) => image_drop_dir(p),
-            None => "static/media".to_string(),
         };
-        let rel = add_media_file(site_root, src, &dir)?;
-        let reference = if page_rel.is_some() { reference_for(&rel, in_bundle) } else { String::new() };
-        out.push(ImportedMedia { source: src.to_string_lossy().to_string(), path: rel, reference });
+        files.sort();
+        for file in files {
+            let rel = add_media_file(site_root, &file, &dir)?;
+            let reference = if page_rel.is_some() { reference_for(&rel, in_bundle) } else { String::new() };
+            out.push(ImportedMedia { source: file.to_string_lossy().to_string(), path: rel, reference });
+        }
     }
     Ok(out)
 }
@@ -275,11 +290,23 @@ mod tests {
         assert_eq!(regular[0].path, "static/media/b.pdf");
         assert_eq!(regular[0].reference, "[b.pdf](/media/b.pdf)");
 
-        // Directories are ignored, and re-dropping an identical file does not duplicate.
-        let mixed = [dir.path().to_path_buf(), a.clone()];
-        let again = import_dropped(&root, &mixed, None).unwrap();
+        // Re-dropping an identical file does not duplicate.
+        let again = import_dropped(&root, std::slice::from_ref(&a), None).unwrap();
         assert_eq!(again.len(), 1);
         assert_eq!(again[0].path, "static/media/a.png");
+
+        // Dropping a folder imports every file inside it, recursively, skipping hidden files.
+        let folder = dir.path().join("trip");
+        fs::create_dir_all(folder.join("day2")).unwrap();
+        fs::write(folder.join("cover.png"), b"cover").unwrap();
+        fs::write(folder.join("day2/street.png"), b"street").unwrap();
+        fs::write(folder.join(".DS_Store"), b"junk").unwrap();
+        let rec = import_dropped(&root, std::slice::from_ref(&folder), None).unwrap();
+        let paths: Vec<&str> = rec.iter().map(|m| m.path.as_str()).collect();
+        assert_eq!(paths, vec!["static/media/cover.png", "static/media/street.png"], "got {paths:?}");
+        assert!(root.join("static/media/cover.png").exists());
+        assert!(root.join("static/media/street.png").exists());
+        assert!(!root.join("static/media/.DS_Store").exists());
     }
 
     #[test]

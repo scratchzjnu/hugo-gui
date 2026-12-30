@@ -31,6 +31,9 @@ pub struct FixFile {
 pub struct FixPreview {
     pub fix_id: String,
     pub files: Vec<FixFile>,
+    /// Human-readable explanation for fixes that act outside the snapshot store (e.g. branch rename).
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 fn preview(fix_id: &str, changes: &[(PathBuf, String, String)]) -> FixPreview {
@@ -40,6 +43,7 @@ fn preview(fix_id: &str, changes: &[(PathBuf, String, String)]) -> FixPreview {
             .iter()
             .map(|(p, before, after)| FixFile { path: p.to_string_lossy().to_string(), diff: diff_lines(before, after) })
             .collect(),
+        note: None,
     }
 }
 
@@ -486,13 +490,64 @@ fn plan_fix(site_root: &Path, fix_id: &str, ctx: &FixContext) -> Result<Vec<(Pat
     Ok(changes)
 }
 
+/// Second direction for the workflow / gh-pages conflict: keep GitHub Actions and
+/// archive the local `gh-pages` branch instead of deleting the workflow.
+pub const WORKFLOW_CONFLICT_ACTIONS: &str = "workflow-conflict-actions";
+
+fn git_checked(site_root: &Path, args: &[&str]) -> Result<String> {
+    let out = Command::new("git").current_dir(site_root).args(args).output()?;
+    if !out.status.success() {
+        return Err(AppError::Command {
+            cmd: format!("git {}", args.join(" ")),
+            message: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        });
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+fn preview_workflow_conflict_actions(site_root: &Path) -> Result<FixPreview> {
+    let wf = site_root.join(crate::publish::github::WORKFLOW_PATH);
+    if !wf.exists() {
+        return Err(AppError::Invalid("no managed workflow found".into()));
+    }
+    if !fs::read_to_string(&wf)?.contains(crate::publish::github::WORKFLOW_MARKER) {
+        return Err(AppError::Conflict("The existing GitHub Actions workflow is not managed by HugoKit".into()));
+    }
+    let local = git_checked(site_root, &["branch", "--list", "gh-pages"])?;
+    if local.is_empty() {
+        return Err(AppError::Conflict(
+            "The gh-pages branch only exists on the remote; delete it on GitHub before keeping GitHub Actions. No files were changed.".into(),
+        ));
+    }
+    Ok(FixPreview {
+        fix_id: WORKFLOW_CONFLICT_ACTIONS.into(),
+        files: Vec::new(),
+        note: Some("Keep the GitHub Actions workflow and rename the local gh-pages branch to gh-pages-archive (undo with: git branch -m gh-pages-archive gh-pages).".into()),
+    })
+}
+
+fn apply_workflow_conflict_actions(site_root: &Path) -> Result<FixPreview> {
+    let p = preview_workflow_conflict_actions(site_root)?;
+    if !git_checked(site_root, &["branch", "--list", "gh-pages-archive"])?.is_empty() {
+        return Err(AppError::Conflict("A local gh-pages-archive branch already exists; rename or delete it first.".into()));
+    }
+    git_checked(site_root, &["branch", "-m", "gh-pages", "gh-pages-archive"])?;
+    Ok(p)
+}
+
 pub fn preview_fix(site_root: &Path, fix_id: &str, ctx: &FixContext) -> Result<FixPreview> {
+    if fix_id == WORKFLOW_CONFLICT_ACTIONS {
+        return preview_workflow_conflict_actions(site_root);
+    }
     let changes = plan_fix(site_root, fix_id, ctx)?;
     Ok(preview(fix_id, &changes))
 }
 
 /// Apply a fix: preview first via `plan_fix`, then write all files as one snapshotted operation.
 pub fn apply_fix(site_root: &Path, fix_id: &str, ctx: &FixContext) -> Result<FixPreview> {
+    if fix_id == WORKFLOW_CONFLICT_ACTIONS {
+        return apply_workflow_conflict_actions(site_root);
+    }
     let changes = plan_fix(site_root, fix_id, ctx)?;
     if changes.is_empty() {
         return Ok(preview(fix_id, &changes));
@@ -641,6 +696,45 @@ mod tests {
         let op = store.list_operations(root).unwrap().into_iter().next().unwrap();
         store.restore(root, &op.id).unwrap();
         assert!(root.join(crate::publish::github::WORKFLOW_PATH).exists());
+    }
+
+    #[test]
+    fn workflow_conflict_actions_keeps_workflow_and_archives_gh_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let git = |args: &[&str]| {
+            let out = Command::new("git").current_dir(root).args(args).output().unwrap();
+            assert!(out.status.success(), "git {:?}: {}", args, String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.email", "t@example.com"]);
+        git(&["config", "user.name", "T"]);
+        fs::create_dir_all(root.join(".github/workflows")).unwrap();
+        let wf = format!("name: Deploy\n# {}\n", crate::publish::github::WORKFLOW_MARKER);
+        fs::write(root.join(crate::publish::github::WORKFLOW_PATH), &wf).unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "init"]);
+        git(&["branch", "gh-pages"]);
+
+        let p = preview_fix(root, WORKFLOW_CONFLICT_ACTIONS, &FixContext::default()).unwrap();
+        assert!(p.files.is_empty());
+        assert!(p.note.as_deref().unwrap_or("").contains("gh-pages-archive"));
+        apply_fix(root, WORKFLOW_CONFLICT_ACTIONS, &FixContext::default()).unwrap();
+        assert_eq!(git(&["branch", "--list", "gh-pages"]), "");
+        assert!(git(&["branch", "--list", "gh-pages-archive"]).contains("gh-pages-archive"));
+        assert_eq!(fs::read_to_string(root.join(crate::publish::github::WORKFLOW_PATH)).unwrap(), wf);
+        // A second run has nothing left to archive.
+        assert!(apply_fix(root, WORKFLOW_CONFLICT_ACTIONS, &FixContext::default()).is_err());
+    }
+
+    #[test]
+    fn workflow_conflict_actions_refuses_foreign_workflow() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join(".github/workflows")).unwrap();
+        fs::write(root.join(crate::publish::github::WORKFLOW_PATH), "name: Theirs\n").unwrap();
+        assert!(preview_fix(root, WORKFLOW_CONFLICT_ACTIONS, &FixContext::default()).is_err());
     }
 
     #[test]

@@ -1,5 +1,8 @@
-// Inline completion for the Markdown editor: `[[` offers Hugo shortcodes, `{{`
-// offers Hugo template snippets. Pure functions so they can be unit-tested in Node.
+// Inline completion for the Markdown editor, mirroring HugoKit's two triggers:
+//   `[[` offers site pages and inserts a `relref` link;
+//   `{{` offers Hugo shortcodes (site layouts + built-in fallback) and, when the
+//   query starts with `.`, template snippets for layouts/archetypes.
+// Pure functions so they can be unit-tested in Node.
 
 export interface CompletionItem {
   label: string;
@@ -9,11 +12,18 @@ export interface CompletionItem {
 }
 
 export interface CompletionContext {
-  kind: "shortcode" | "template";
+  kind: "page" | "shortcode" | "template";
   /** Number of characters before the caret that the accepted item replaces. */
   prefixLen: number;
   query: string;
   items: CompletionItem[];
+}
+
+export interface CompletionData {
+  /** Pages of the current site (content-relative paths such as `content/posts/hello.md`). */
+  pages?: { title?: string | null; path: string }[];
+  /** Shortcode names found in the site's layouts/shortcodes and theme layouts/shortcodes. */
+  shortcodes?: string[];
 }
 
 export interface ApplyResult {
@@ -28,7 +38,7 @@ export function expandSnippet(insert: string): { body: string; caret: number } {
   return { body: insert.slice(0, idx) + insert.slice(idx + 2), caret: idx };
 }
 
-const SHORTCODES: CompletionItem[] = [
+const BUILTIN_SHORTCODES: CompletionItem[] = [
   { label: "figure", insert: '{{< figure src="$0" alt="" caption="" >}}', hint: "image with caption" },
   { label: "youtube", insert: '{{< youtube "$0" >}}', hint: "YouTube video id" },
   { label: "vimeo", insert: '{{< vimeo "$0" >}}', hint: "Vimeo video id" },
@@ -56,7 +66,7 @@ const TEMPLATES: CompletionItem[] = [
   { label: "now", insert: "{{ now }}$0", hint: "current time" },
 ];
 
-const SHORTCODE_TRIGGER = /\[\[([A-Za-z0-9_-]*)$/;
+const PAGE_TRIGGER = /\[\[([^\[\]\n]*)$/;
 const TEMPLATE_TRIGGER = /\{\{[ \t]*([A-Za-z0-9_.-]*)$/;
 
 function filterItems(all: CompletionItem[], query: string): CompletionItem[] {
@@ -65,20 +75,54 @@ function filterItems(all: CompletionItem[], query: string): CompletionItem[] {
   return all.filter((it) => it.label.toLowerCase().startsWith(q));
 }
 
+/** `content/posts/hello.md` -> `posts/hello`; `content/posts/hello/index.md` -> `posts/hello`. */
+export function relrefTarget(path: string): string {
+  let p = path.replace(/\\/g, "/").replace(/^\/+/, "");
+  if (p.startsWith("content/")) p = p.slice("content/".length);
+  p = p.replace(/\.(md|markdown|html)$/i, "");
+  if (p.endsWith("/index")) p = p.slice(0, -"/index".length);
+  if (p === "_index" || p.endsWith("/_index")) p = p.slice(0, p.length - "_index".length).replace(/\/$/, "");
+  return p;
+}
+
+function pageItems(pages: NonNullable<CompletionData["pages"]>, query: string): CompletionItem[] {
+  const q = query.trim().toLowerCase();
+  const items: CompletionItem[] = [];
+  for (const page of pages) {
+    const target = relrefTarget(page.path);
+    const title = (page.title ?? "").trim() || target;
+    if (q && !title.toLowerCase().includes(q) && !target.toLowerCase().includes(q)) continue;
+    items.push({ label: title, insert: `[${title}]({{< relref "${target}" >}})$0`, hint: target });
+  }
+  return items;
+}
+
+function shortcodeItems(shortcodes: string[] | undefined, query: string): CompletionItem[] {
+  const site: CompletionItem[] = (shortcodes ?? []).map((name) => ({ label: name, insert: `{{< ${name} >}}$0`, hint: "site shortcode" }));
+  const seen = new Set(site.map((s) => s.label));
+  const merged = site.concat(BUILTIN_SHORTCODES.filter((b) => !seen.has(b.label)));
+  return filterItems(merged, query);
+}
+
 /** Inspect the text before the caret and return completion candidates, if any. */
-export function completionsFor(before: string): CompletionContext | null {
-  const sc = SHORTCODE_TRIGGER.exec(before);
-  if (sc) {
-    const query = sc[1];
-    const items = filterItems(SHORTCODES, query);
-    if (items.length) return { kind: "shortcode", prefixLen: sc[0].length, query, items };
+export function completionsFor(before: string, data: CompletionData = {}): CompletionContext | null {
+  const page = PAGE_TRIGGER.exec(before);
+  if (page) {
+    const query = page[1];
+    const items = pageItems(data.pages ?? [], query);
+    if (items.length) return { kind: "page", prefixLen: page[0].length, query, items };
     return null;
   }
   const tp = TEMPLATE_TRIGGER.exec(before);
   if (tp) {
     const query = tp[1];
-    const items = filterItems(TEMPLATES, query);
-    if (items.length) return { kind: "template", prefixLen: tp[0].length, query, items };
+    if (query.startsWith(".")) {
+      const items = filterItems(TEMPLATES, query);
+      if (items.length) return { kind: "template", prefixLen: tp[0].length, query, items };
+      return null;
+    }
+    const items = shortcodeItems(data.shortcodes, query);
+    if (items.length) return { kind: "shortcode", prefixLen: tp[0].length, query, items };
   }
   return null;
 }

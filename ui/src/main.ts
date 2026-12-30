@@ -29,6 +29,8 @@ const S = {
   server: {} as Record<string, ServerState>,
   media: [] as any[],
   siteSettings: null as any,
+  shortcodes: [] as string[],
+  portConflict: null as { want: number; actual: number } | null,
   config: null as any,
   configRawDraft: "",
   configDiff: "",
@@ -114,6 +116,8 @@ async function selectSite(id: string) {
   S.siteSettings = await call("get_site_settings", { siteId: id });
   S.targets = await call("get_publish_targets", { siteId: id });
   await loadPages();
+  const comp = await call("site_completions_cmd", { siteId: id }).catch(() => null);
+  S.shortcodes = comp?.shortcodes ?? [];
   const rec = curSite();
   if (rec?.last_page) { const p = S.pages.find((x) => x.path === rec.last_page); if (p) await openPage(p); }
   render();
@@ -131,7 +135,10 @@ async function startServer() {
     const res = await call("start_server", { siteId: S.siteId });
     S.server[S.siteId] = res;
     const want = S.siteSettings?.server?.port;
-    if (res?.Running?.port && want && res.Running.port !== want) toast(`Port ${want} is in use — using ${res.Running.port}`);
+    if (res?.Running?.port && want && res.Running.port !== want) {
+      S.portConflict = { want, actual: res.Running.port };
+      S.modal = { kind: "port-conflict", data: S.portConflict };
+    }
   } catch {}
   render();
 }
@@ -575,6 +582,7 @@ function renderCheckView(): string {
       <span class="sev ${f.severity}">${f.severity}</span>
       <div class="body"><div class="title">${esc(f.title)}</div><div class="small">${esc(f.detail)}</div>${f.file ? `<div class="small">${esc(f.file)}</div>` : ""}</div>
       ${f.fix ? `<button class="btn small" data-fix="${esc(f.fix)}" data-fix-file="${esc(f.file ?? "")}" data-fix-detail="${esc(f.detail ?? "")}">Fix…</button>` : ""}
+      ${f.fix === "workflow-conflict" ? `<button class="btn small" data-fix="workflow-conflict-actions" data-fix-file="${esc(f.file ?? "")}" data-fix-detail="${esc(f.detail ?? "")}">Keep Actions…</button>` : ""}
     </li>`).join("")}</ul>`;
 }
 
@@ -669,11 +677,22 @@ function renderModal(): string {
   }
   if (m.kind === "fix") {
     const p = S.fixPreview;
+    const hasWork = !!(p?.files?.length || p?.note);
     return `<div class="modal-backdrop"><div class="modal"><h3>Fix Preview — ${esc(p?.fix_id ?? "")}</h3>
       ${p?.files?.length ? p.files.map((f: any) => `<div class="small"><b>${esc(f.path)}</b></div>${diffHtml(f.diff)}`).join("") : `<div class="small">Nothing to change.</div>`}
+      ${p?.note ? `<div class="small" style="margin-top:8px"><b>${esc(p.note)}</b></div>` : ""}
       <div class="hr"></div>
-      <button class="btn primary" id="apply-fix" ${p?.files?.length ? "" : "disabled"}>Apply</button>
+      <button class="btn primary" id="apply-fix" ${hasWork ? "" : "disabled"}>Apply</button>
       <button class="btn" data-close-modal="1">Cancel</button>
+    </div></div>`;
+  }
+  if (m.kind === "port-conflict") {
+    const d = m.data ?? S.portConflict;
+    return `<div class="modal-backdrop"><div class="modal"><h3>Port ${esc(String(d.want))} is in use</h3>
+      <div class="small">Another program is already listening on port ${esc(String(d.want))}. Hugo started on http://localhost:${esc(String(d.actual))}/ instead.</div>
+      <div class="hr"></div>
+      <button class="btn primary" id="port-keep">Keep port ${esc(String(d.actual))} as default</button>
+      <button class="btn" id="port-stop">Stop the server</button>
     </div></div>`;
   }
   if (m.kind === "reference") {
@@ -929,6 +948,21 @@ function bind() {
     openModal("fix");
   });
   on("#apply-fix", "click", async () => { await call("fix_apply_cmd", { siteId: S.siteId, fixId: S.fixPreview.fix_id, ctx: S.fixPreview._ctx }); closeModal(); await runCheck(true); });
+  on("#port-keep", "click", async () => {
+    const d = S.modal?.data ?? S.portConflict;
+    if (!d) return closeModal();
+    const opts = { ...(S.siteSettings?.server ?? {}), port: d.actual };
+    await call("set_server_options", { siteId: S.siteId, options: opts }).catch(() => null);
+    S.siteSettings = await call("get_site_settings", { siteId: S.siteId }).catch(() => S.siteSettings);
+    S.portConflict = null;
+    closeModal(); toast(`Default port set to ${d.actual}`); render();
+  });
+  on("#port-stop", "click", async () => {
+    await call("stop_server", { siteId: S.siteId }).catch(() => null);
+    if (S.siteId) await refreshServer(S.siteId).catch(() => null);
+    S.portConflict = null;
+    closeModal(); render();
+  });
   on("[data-log-filter]", "click", async (e) => { S.logsErrorsOnly = (e.currentTarget as HTMLElement).dataset.logFilter === "errors"; await refreshLogs(); renderLogDrawer(); });
   on("#clear-logs", "click", async () => { await call("clear_logs"); await refreshLogs(); renderLogDrawer(); });
   on("#export-logs", "click", async () => { const text = await call("export_logs", { errorsOnly: S.logsErrorsOnly }); await navigator.clipboard?.writeText(text); toast("Log copied"); });
@@ -1110,7 +1144,10 @@ function paintCompletion() {
   });
 }
 function refreshCompletion(ta: HTMLTextAreaElement) {
-  S.completion = completionsFor(ta.value.slice(0, ta.selectionStart));
+  S.completion = completionsFor(ta.value.slice(0, ta.selectionStart), {
+    pages: S.pages.map((p: any) => ({ title: p.title, path: p.path })),
+    shortcodes: S.shortcodes,
+  });
   S.completionIndex = 0;
   paintCompletion();
 }

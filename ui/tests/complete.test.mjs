@@ -1,41 +1,77 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { completionsFor, applyCompletion, expandSnippet } from "../.build/complete.js";
+import { completionsFor, applyCompletion, expandSnippet, relrefTarget } from "../.build/complete.js";
 
-test("[[ opens shortcode completions and filters as you type", () => {
-  const all = completionsFor("hello [[");
+const PAGES = [
+  { title: "Hello World", path: "content/posts/hello.md" },
+  { title: "About", path: "content/about/index.md" },
+  { title: "Archives", path: "content/archives/_index.md" },
+];
+
+test("[[ lists site pages and filters by title or path", () => {
+  const all = completionsFor("see [[", { pages: PAGES });
   assert.ok(all);
+  assert.equal(all.kind, "page");
+  assert.equal(all.prefixLen, 2);
+  assert.deepEqual(all.items.map((i) => i.label), ["Hello World", "About", "Archives"]);
+  const byTitle = completionsFor("see [[hel", { pages: PAGES });
+  assert.deepEqual(byTitle.items.map((i) => i.label), ["Hello World"]);
+  const byPath = completionsFor("see [[arch", { pages: PAGES });
+  assert.deepEqual(byPath.items.map((i) => i.label), ["Archives"]);
+  // No pages loaded -> nothing to offer.
+  assert.equal(completionsFor("see [[", {}), null);
+});
+
+test("accepting a page link inserts a relref shortcode link", () => {
+  const text = "see [[hel now";
+  const caret = "see [[hel".length;
+  const ctx = completionsFor(text.slice(0, caret), { pages: PAGES });
+  const out = applyCompletion(text, caret, ctx, ctx.items[0]);
+  assert.equal(out.text, 'see [Hello World]({{< relref "posts/hello" >}}) now');
+  assert.equal(out.caret, 'see [Hello World]({{< relref "posts/hello" >}})'.length);
+});
+
+test("relrefTarget strips content/, extensions, /index and /_index", () => {
+  assert.equal(relrefTarget("content/posts/hello.md"), "posts/hello");
+  assert.equal(relrefTarget("content/about/index.md"), "about");
+  assert.equal(relrefTarget("content/archives/_index.md"), "archives");
+  assert.equal(relrefTarget("content/_index.md"), "");
+});
+
+test("{{ lists site shortcodes before built-ins and filters as you type", () => {
+  const all = completionsFor("x {{", { shortcodes: ["badge", "notice"] });
   assert.equal(all.kind, "shortcode");
   assert.equal(all.prefixLen, 2);
+  assert.equal(all.items[0].label, "badge");
+  assert.equal(all.items[0].hint, "site shortcode");
+  // `notice` comes from the site, so the built-in duplicate is dropped.
+  assert.equal(all.items.filter((i) => i.label === "notice").length, 1);
   assert.ok(all.items.some((i) => i.label === "figure"));
-  const filtered = completionsFor("hello [[you");
-  assert.equal(filtered.prefixLen, 5);
+  const filtered = completionsFor("x {{ you", {});
   assert.deepEqual(filtered.items.map((i) => i.label), ["youtube"]);
 });
 
-test("{{ opens template completions without clashing with shortcode braces", () => {
+test("dot queries complete template snippets and completed shortcodes do not trigger", () => {
   const ctx = completionsFor("{{ .Ti");
   assert.ok(ctx);
   assert.equal(ctx.kind, "template");
   assert.deepEqual(ctx.items.map((i) => i.label), [".Title"]);
-  // A completed shortcode `{{< ... >}}` no longer triggers.
   assert.equal(completionsFor('{{< figure src="" >}}'), null);
 });
 
 test("unknown queries and plain text produce no popup", () => {
-  assert.equal(completionsFor("[[zzz"), null);
+  assert.equal(completionsFor("[[zzz", { pages: PAGES }), null);
   assert.equal(completionsFor("plain text "), null);
   assert.equal(completionsFor("{{ 1 + 2 }}"), null);
 });
 
-test("accepting replaces the trigger and places the caret at $0", () => {
-  const text = 'before [[fig after';
-  const caret = "before [[fig".length;
-  const ctx = completionsFor(text.slice(0, caret));
+test("accepting a shortcode replaces the trigger and places the caret at $0", () => {
+  const text = "before {{fig after";
+  const caret = "before {{fig".length;
+  const ctx = completionsFor(text.slice(0, caret), {});
   const item = ctx.items[0];
   const out = applyCompletion(text, caret, ctx, item);
   assert.equal(out.text, 'before {{< figure src="" alt="" caption="" >}} after');
-  // Caret sits inside the src quotes.
   const beforeCaret = out.text.slice(0, out.caret);
   assert.ok(beforeCaret.endsWith('src="'), beforeCaret);
 });

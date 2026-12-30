@@ -361,7 +361,7 @@ fn github_publish_findings(site_root: &Path, base_url: Option<&str>) -> Vec<Find
                 id: "github-workflow-conflict".into(),
                 severity: Severity::Warning,
                 title: "Workflow and gh-pages branch compete to publish".into(),
-                detail: "A GitHub Actions workflow deploys the site while a gh-pages branch also exists. The fix switches to branch publishing by removing the managed workflow.".into(),
+                detail: "A GitHub Actions workflow deploys the site while a gh-pages branch also exists. Either remove the managed workflow to publish from the gh-pages branch (workflow-conflict), or keep Actions and archive the local gh-pages branch (workflow-conflict-actions).".into(),
                 file: Some(crate::publish::github::WORKFLOW_PATH.into()),
                 line: None,
                 fix: Some("workflow-conflict".into()),

@@ -8,15 +8,15 @@
 
 | 检查 | 命令 | 结果 |
 | --- | --- | --- |
-| 单元测试 | `cd src-tauri && cargo test --lib` | 101 passed, 0 failed |
+| 单元测试 | `cd src-tauri && cargo test --lib` | 108 passed, 0 failed |
 | 集成测试（真实 Hugo） | `cargo test --test integration` | 4 passed（探测、Starter 建站并构建、隔离 Check 评分、Server 起停 + HTTP 探活） |
 | 资源回归测试 | `cargo test --test tray_icon_decode` | 1 passed（内嵌托盘 PNG 解码为 22×22 RGBA） |
 | Lint | `cargo clippy --all-targets` | 0 warning |
 | 前端类型 | `cd ui && npx tsc --noEmit` | 通过 |
-| 前端产物 | `npm run build` | `ui/dist` 生成（JS ≈ 89 KB，CSS ≈ 9.8 KB） |
-| 前端单测 | `cd ui && npm test` | 5 passed（`tests/complete.test.mjs`：`[[`/`{{` 补全触发、过滤、接受与光标位） |
+| 前端产物 | `npm run build` | `ui/dist` 生成（JS ≈ 91.5 KB，CSS ≈ 9.8 KB） |
+| 前端单测 | `cd ui && npm test` | 8 passed（`tests/complete.test.mjs`：`[[` 页面链接、`{{` 站点短代码/内置短代码/模板片段、relref 归一化、接受与光标位） |
 
-单测分布（2026-12-30 第三轮补充后，共 101）：app 19（platform 4 / update 5 / urlscheme 5 / reference 2 / diagnostics 1 / qr 2）、check 14（fixes 9 / health 5）、config 6、content 17（frontmatter 4 / media 4 / pages 4 + op_tests 5）、domain 11（paths 2 / site 3 / snapshot 4 / starter 2）、hugo 13、publish 21（cancel 2 / github 6 / manifest 4 / sftp 5 / tests 2）。
+单测分布（2026-12-30 第四轮补充后，共 108）：app 19（platform 4 / update 5 / urlscheme 5 / reference 2 / diagnostics 1 / qr 2）、check 18（fixes 12 / health 6）、config 6、content 19（frontmatter 4 / media 4 / pages 11 含 op_tests 5）、domain 11（paths 2 / site 3 / snapshot 4 / starter 2）、hugo 13、publish 22（cancel 2 / github 9 / manifest 4 / sftp 5 / tests 2）。
 
 逐条功能对照见 `docs/acceptance/PARITY.md`（F01–F12 每条目 → 代码位置 + 守护测试）。
 
@@ -73,6 +73,18 @@ ALL GREEN
 | F10 FTP 合并登录 | `Transport::upload_batch`；`FTP_BATCH_SIZE = 50`，每 50 文件一个 `curl --config`（`curl_batch_config` 生成 `upload-file`/`url` 对）；SFTP 多文件合并为单个 sftp batch | `curl_batch_config_uploads_every_pair_in_one_invocation`（用 `file://` URL 真跑 curl，单次调用拷完 3 个文件并校验内容与顺序）、`ftp_batches_are_chunked_by_fifty`；`incremental_publish_uploads_protection_first_and_deletes` 保持通过 |
 | 一键复验 | `scripts/verify.sh` | 输出 `ALL GREEN`（101 + 4 + 1、前端 5、冒烟心跳 `boot-ok sites=1 pages=1 targets=0 crash=none drop=true dom=3224 selected=verify000001`、1313 端口首页/文章 200） |
 
+### 2.4 第四轮补齐与新增验证（消除第三轮遗留的简化项与外网协议层缺口）
+
+| 项 | 内容 | 验证 |
+| --- | --- | --- |
+| F04 `[[`/`{{` 语义对齐 | `[[` 改为站点页面链接补全（`S.pages` 按标题/路径过滤，插入 `[Title]({{< relref "posts/hello" >}})`）；`{{` 改为站点短代码优先（`pages::site_shortcodes` 扫 `layouts/shortcodes` + `themes/*/layouts/shortcodes`，`site_completions_cmd` 下发）再内置 10 个兜底；`{{ .` 仍为 12 个模板片段 | `ui/tests/complete.test.mjs` 8 项通过；Rust `site_shortcodes_lists_layouts_and_themes` |
+| F04 setext 大纲 | `pages::outline` 识别 `===`/`---` 下划线标题（前行为普通文本才算；空行后分隔线、列表项、围栏内不算），行号为标题行 | `outline_recognises_setext_headings_only_when_underlined`；原 ATX 测试保持通过 |
+| F05 文件夹递归导入 | `media::import_dropped` 对目录用 `WalkDir` 收集全部非隐藏文件（`filter_entry` 跳过 `.` 开头），排序后逐个 `add_media_file` | `dropped_files_import_to_library_or_beside_the_page` 扩展：嵌套 `trip/day2/street.png` 入库、`.DS_Store` 不入库 |
+| F03 端口冲突询问模态 | `startServer` 发现实际端口与设置不同时打开 `port-conflict` 模态：说明已改用 `http://localhost:<n>/`，`Keep port <n> as default`（写回 `set_server_options` + 刷新设置）或 `Stop the server` | `tsc --noEmit` + `vite build` 通过；release 冒烟启动正常 |
+| F09 workflow 冲突双向修复 | 新增 `workflow-conflict-actions`：保留自管 workflow，`git branch -m gh-pages gh-pages-archive`（可逆；本地无 gh-pages 或已有归档分支则拒绝且不改文件）；`FixPreview.note` 承载非文件型动作说明，UI 预览模态显示 note 并允许 Apply；finding 行给出 Fix… 与 Keep Actions… 两个按钮 | `workflow_conflict_actions_keeps_workflow_and_archives_gh_pages`、`workflow_conflict_actions_refuses_foreign_workflow`；原 `workflow-conflict` 两测保持通过 |
+| F10 device flow / runs 轮询实跑 | `poll_device_token_raw` 抽出不写钥匙串的轮询；`poll_workflow_run` 抽出 runs 轮询；`api_base`/`oauth_base` 仅测试期可由 `HUGOKIT_GITHUB_API_BASE` / `HUGOKIT_GITHUB_OAUTH_BASE` 覆盖且只接受 `http://127.0.0.1:`；环境变量用例由 `ENV_LOCK` 串行 | 回环 HTTP 服务 + 真 curl：`device_flow_round_trip_over_http`（设备码→authorization_pending→slow_down→access_token）、`workflow_run_polling_follows_status_until_completion`、`workflow_run_polling_reports_failure_and_timeout` |
+| 一键复验 | `scripts/verify.sh` | 输出 `ALL GREEN`（108 + 4 + 1、前端 8、冒烟心跳 `boot-ok sites=1 pages=1 targets=0 crash=none drop=true dom=3224 selected=verify000001`、1313 端口首页/文章 200） |
+
 ## 3. 功能清单对照（F01–F12）
 
 | 域 | 状态 | 说明与证据 |
@@ -97,12 +109,12 @@ ALL GREEN
 | 窗口像素截图 | 未取得 | 会话无显示器（非应用缺陷）。以窗口枚举 + UI 心跳 + HTTP 探活替代；见 §2 |
 | 菜单栏图标视觉状态 | 未截图 | 同上；图标解码、菜单构建、状态切换代码经编译与 `app::platform` 单测 |
 | 原生通知弹窗 | 未实际弹出 | 以 `applescript_for_notification` 转义单测 + `NotificationSettings` 门控单测覆盖；系统层面依赖 osascript，失败仅静默降级 |
-| GitHub OAuth device flow 与真实远端推送 | 未联外网 | 需真实 GitHub Client ID 与账号授权（`HUGOKIT_GITHUB_CLIENT_ID`）。已覆盖 workflow 生成、URL/token 白名单、脱敏等纯逻辑单测 |
+| GitHub OAuth device flow 与真实远端推送 | 未联外网 | 需真实 GitHub Client ID 与账号授权（`HUGOKIT_GITHUB_CLIENT_ID`）。协议层已用本地回环 HTTP + 真 curl 跑通（设备码、轮询 pending/slow_down/access_token、runs 状态推进与超时）；另覆盖 workflow 生成、URL/token 白名单、脱敏等纯逻辑单测 |
 | SFTP/FTP 真实远端上传 | 未做实机 | 需要目标主机与 sshpass。已覆盖 manifest 差异、上传顺序、删除重试、协议解析单测；命令层实现完整 |
 | Sparkle 式自动替换安装 | 部分 | 改为"检查→release notes→确认→下载 DMG 并打开"，由用户拖入 Applications；未签名应用不能静默自更 |
 | Sparkle appcast / 系统画像禁用 | 符合 | 更新检查仅带通用 User-Agent，无任何设备或用户标识 |
 
-第三轮已关闭 `docs/acceptance/PARITY.md`「统计」原列的 6 项未闭环（内联补全、拖拽导入、4 类修复、发布取消、FTP 合并登录、4 项只读 GitHub finding）。现存简化 9 处与联外网限制逐条列在 `PARITY.md` 末尾「统计」，不在本文重复；未实现功能缺口为 0 项。
+第三轮关闭了原列 6 项未闭环；第四轮又关闭了「统计」中的 5 项（`[[`/`{{` 语义对齐与动态短代码、setext 大纲、文件夹递归导入、端口冲突询问模态、workflow 冲突双向修复），并让设备码流程与 runs 轮询对回环 HTTP 服务真跑。现存简化 4 处与联外网限制逐条列在 `PARITY.md` 末尾「统计」，不在本文重复；未实现功能缺口为 0 项。
 
 ## 5. 打包
 

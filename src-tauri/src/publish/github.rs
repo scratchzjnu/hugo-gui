@@ -74,6 +74,29 @@ fn curl_post(url: &str, body: &str, content_type: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
+/// API origin. Production always talks to api.github.com; tests may point it at a
+/// loopback mock server to exercise the real HTTP calls end to end.
+fn api_base() -> String {
+    #[cfg(test)]
+    if let Ok(v) = std::env::var("HUGOKIT_GITHUB_API_BASE") {
+        if v.starts_with("http://127.0.0.1:") {
+            return v;
+        }
+    }
+    "https://api.github.com".to_string()
+}
+
+/// OAuth origin (device flow). Same test-only loopback override as `api_base`.
+fn oauth_base() -> String {
+    #[cfg(test)]
+    if let Ok(v) = std::env::var("HUGOKIT_GITHUB_OAUTH_BASE") {
+        if v.starts_with("http://127.0.0.1:") {
+            return v;
+        }
+    }
+    "https://github.com".to_string()
+}
+
 pub fn client_id() -> Result<String> {
     std::env::var("HUGOKIT_GITHUB_CLIENT_ID").map_err(|_| {
         AppError::Invalid("HUGOKIT_GITHUB_CLIENT_ID is not configured; register a GitHub OAuth app and set it".into())
@@ -84,7 +107,7 @@ pub fn client_id() -> Result<String> {
 pub fn start_device_flow() -> Result<DeviceCode> {
     let cid = client_id()?;
     let body = format!("client_id={cid}&scope=repo%20workflow");
-    let text = curl_post("https://github.com/login/device/code", &body, "application/x-www-form-urlencoded")?;
+    let text = curl_post(&format!("{}/login/device/code", oauth_base()), &body, "application/x-www-form-urlencoded")?;
     let v: Value = serde_json::from_str(&text).map_err(|e| AppError::Network(format!("device code parse: {e}")))?;
     Ok(DeviceCode {
         device_code: v["device_code"].as_str().unwrap_or_default().to_string(),
@@ -95,13 +118,13 @@ pub fn start_device_flow() -> Result<DeviceCode> {
     })
 }
 
-pub fn poll_device_token(device: &DeviceCode) -> Result<Option<String>> {
+/// One device-flow poll; returns the token without persisting it.
+fn poll_device_token_raw(device: &DeviceCode) -> Result<Option<String>> {
     let cid = client_id()?;
     let body = format!("client_id={cid}&device_code={}&grant_type=urn:ietf:params:oauth:grant-type:device_code", device.device_code);
-    let text = curl_post("https://github.com/login/oauth/access_token", &body, "application/x-www-form-urlencoded")?;
+    let text = curl_post(&format!("{}/login/oauth/access_token", oauth_base()), &body, "application/x-www-form-urlencoded")?;
     let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     if let Some(tok) = v["access_token"].as_str() {
-        store_github_token(tok)?;
         return Ok(Some(tok.to_string()));
     }
     match v["error"].as_str() {
@@ -111,10 +134,25 @@ pub fn poll_device_token(device: &DeviceCode) -> Result<Option<String>> {
     }
 }
 
+pub fn poll_device_token(device: &DeviceCode) -> Result<Option<String>> {
+    match poll_device_token_raw(device)? {
+        Some(tok) => {
+            store_github_token(&tok)?;
+            Ok(Some(tok))
+        }
+        None => Ok(None),
+    }
+}
+
 pub fn github_api(method: &str, path: &str, token: &str) -> Result<Value> {
-    let url = format!("https://api.github.com{path}");
-    if !token_allowed_url(&url) {
-        return Err(AppError::Invalid("refusing to send GitHub token to non-GitHub URL".into()));
+    let base = api_base();
+    let url = format!("{base}{path}");
+    if base == "https://api.github.com" {
+        if !token_allowed_url(&url) {
+            return Err(AppError::Invalid("refusing to send GitHub token to non-GitHub URL".into()));
+        }
+    } else if !url.starts_with("http://127.0.0.1:") {
+        return Err(AppError::Invalid("refusing to send GitHub token to a non-loopback test endpoint".into()));
     }
     let out = Command::new("/usr/bin/curl")
         .args(["--fail", "--silent", "--show-error", "--max-time", "30", "-X", method, "-H", &format!("Authorization: Bearer {token}"), "-H", "Accept: application/vnd.github+json", "-H", "User-Agent: hugokit-rs", &url])
@@ -227,7 +265,7 @@ pub fn prepare_github_target(site_root: &Path, target: &GitHubPagesTarget, token
                         "-H", &format!("Authorization: Bearer {token}"), "-H", "Accept: application/vnd.github+json", "-H", "User-Agent: hugokit-rs",
                         "-d", &format!("{{\"build_type\":\"{}\",\"source\":{{\"branch\":\"{}\",\"path\":\"/\"}}}}",
                             if target.strategy == GitHubStrategy::GitHubActions { "workflow" } else { "legacy" }, target.branch),
-                        &format!("https://api.github.com/repos/{}/pages", target.repo),
+                        &format!("{}/repos/{}/pages", api_base(), target.repo),
                     ])
                     .output()?;
                 if out.status.success() {
@@ -325,19 +363,7 @@ pub fn publish_github_pages(site_root: &Path, target: &GitHubPagesTarget, token:
             steps.push(format!("Pushed to {}", target.branch));
             if let Some(tok) = token {
                 let sha = run_git(site_root, &["rev-parse", "HEAD"])?;
-                let mut run_status = String::from("no run found");
-                for _ in 0..60 {
-                    let runs = github_api("GET", &format!("/repos/{}/actions/runs?head_sha={sha}&per_page=5", target.repo), tok)?;
-                    if let Some(run) = runs["workflow_runs"].as_array().and_then(|a| a.first()) {
-                        let status = run["status"].as_str().unwrap_or("");
-                        let conclusion = run["conclusion"].as_str().unwrap_or("");
-                        if status == "completed" {
-                            run_status = if conclusion == "success" { "success".into() } else { format!("failed ({conclusion})") };
-                            break;
-                        }
-                    }
-                    std::thread::sleep(Duration::from_secs(5));
-                }
+                let run_status = poll_workflow_run(&target.repo, &sha, tok, 60, Duration::from_secs(5))?;
                 steps.push(format!("GitHub Actions: {run_status}"));
                 if run_status.starts_with("failed") {
                     return Ok(PublishResult { ok: false, steps, message: format!("GitHub Actions build failed ({run_status})"), live_ok: None });
@@ -370,6 +396,27 @@ pub fn publish_github_pages(site_root: &Path, target: &GitHubPagesTarget, token:
             Ok(PublishResult { ok: true, steps, message: "Published".into(), live_ok })
         }
     }
+}
+
+/// Poll the newest Actions run for `sha` until it completes or attempts run out.
+/// Returns "success", "failed (…)", or "no run found".
+pub fn poll_workflow_run(repo: &str, sha: &str, token: &str, attempts: u32, interval: Duration) -> Result<String> {
+    let mut run_status = String::from("no run found");
+    for attempt in 0..attempts {
+        let runs = github_api("GET", &format!("/repos/{repo}/actions/runs?head_sha={sha}&per_page=5"), token)?;
+        if let Some(run) = runs["workflow_runs"].as_array().and_then(|a| a.first()) {
+            let status = run["status"].as_str().unwrap_or("");
+            let conclusion = run["conclusion"].as_str().unwrap_or("");
+            if status == "completed" {
+                run_status = if conclusion == "success" { "success".into() } else { format!("failed ({conclusion})") };
+                break;
+            }
+        }
+        if attempt + 1 < attempts {
+            std::thread::sleep(interval);
+        }
+    }
+    Ok(run_status)
 }
 
 pub fn check_live(url: &str) -> Option<bool> {
@@ -466,5 +513,105 @@ mod tests {
         assert!(assert_workflow_owned("name: CI\non: push\n").is_err());
         let managed = format!("name: Deploy\n# {WORKFLOW_MARKER}\n");
         assert!(assert_workflow_owned(&managed).is_ok());
+    }
+
+    /// The loopback endpoint overrides live in process-wide env vars, so tests that set
+    /// them must not overlap.
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Serve canned HTTP JSON bodies over a real loopback socket for `bodies.len()` requests.
+    fn mock_json_server(bodies: Vec<&'static str>) -> (String, std::thread::JoinHandle<()>) {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            for body in bodies {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut data: Vec<u8> = Vec::new();
+                let mut chunk = [0u8; 2048];
+                loop {
+                    let n = match stream.read(&mut chunk) { Ok(0) | Err(_) => break, Ok(n) => n };
+                    data.extend_from_slice(&chunk[..n]);
+                    if let Some(idx) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&data[..idx]).to_lowercase();
+                        let len: usize = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:"))
+                            .and_then(|v| v.trim().parse().ok())
+                            .unwrap_or(0);
+                        if data.len() >= idx + 4 + len { break; }
+                    }
+                }
+                let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        (format!("http://{}", addr), handle)
+    }
+
+    #[test]
+    fn device_flow_round_trip_over_http() {
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (base, handle) = mock_json_server(vec![
+            r#"{"device_code":"dev123","user_code":"ABCD-EFGH","verification_uri":"https://github.com/login/device","interval":5,"expires_in":900}"#,
+            r#"{"error":"authorization_pending"}"#,
+            r#"{"error":"slow_down"}"#,
+            r#"{"access_token":"gho_test_token_123","token_type":"bearer","scope":"repo"}"#,
+        ]);
+        std::env::set_var("HUGOKIT_GITHUB_OAUTH_BASE", &base);
+        std::env::set_var("HUGOKIT_GITHUB_CLIENT_ID", "test-client-id");
+        let code = start_device_flow().unwrap();
+        assert_eq!(code.device_code, "dev123");
+        assert_eq!(code.user_code, "ABCD-EFGH");
+        assert_eq!(code.verification_uri, "https://github.com/login/device");
+        assert_eq!(code.interval, 5);
+        assert_eq!(code.expires_in, 900);
+        assert_eq!(poll_device_token_raw(&code).unwrap(), None);
+        assert_eq!(poll_device_token_raw(&code).unwrap(), None);
+        assert_eq!(poll_device_token_raw(&code).unwrap().as_deref(), Some("gho_test_token_123"));
+        std::env::remove_var("HUGOKIT_GITHUB_OAUTH_BASE");
+        std::env::remove_var("HUGOKIT_GITHUB_CLIENT_ID");
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn workflow_run_polling_follows_status_until_completion() {
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (base, handle) = mock_json_server(vec![
+            r#"{"workflow_runs":[]}"#,
+            r#"{"workflow_runs":[{"status":"in_progress","conclusion":null}]}"#,
+            r#"{"workflow_runs":[{"status":"completed","conclusion":"success"}]}"#,
+        ]);
+        std::env::set_var("HUGOKIT_GITHUB_API_BASE", &base);
+        let status = poll_workflow_run("you/blog", "abc123", "tok", 5, Duration::from_millis(10));
+        std::env::remove_var("HUGOKIT_GITHUB_API_BASE");
+        handle.join().unwrap();
+        assert_eq!(status.unwrap(), "success");
+    }
+
+    #[test]
+    fn workflow_run_polling_reports_failure_and_timeout() {
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (base, handle) = mock_json_server(vec![
+            r#"{"workflow_runs":[{"status":"completed","conclusion":"failure"}]}"#,
+        ]);
+        std::env::set_var("HUGOKIT_GITHUB_API_BASE", &base);
+        let failed = poll_workflow_run("you/blog", "abc123", "tok", 3, Duration::from_millis(5));
+        std::env::remove_var("HUGOKIT_GITHUB_API_BASE");
+        handle.join().unwrap();
+        assert_eq!(failed.unwrap(), "failed (failure)");
+
+        // Never completes within the attempts budget → reported as "no run found" after N polls.
+        let (base, handle) = mock_json_server(vec![
+            r#"{"workflow_runs":[{"status":"in_progress","conclusion":null}]}"#,
+            r#"{"workflow_runs":[{"status":"in_progress","conclusion":null}]}"#,
+        ]);
+        std::env::set_var("HUGOKIT_GITHUB_API_BASE", &base);
+        let pending = poll_workflow_run("you/blog", "abc123", "tok", 2, Duration::from_millis(5));
+        std::env::remove_var("HUGOKIT_GITHUB_API_BASE");
+        handle.join().unwrap();
+        assert_eq!(pending.unwrap(), "no run found");
     }
 }

@@ -62,6 +62,7 @@ pub fn run() {
             commands::batch_edit_cmd,
             commands::custom_order_cmd,
             commands::outline_cmd,
+            commands::site_completions_cmd,
             commands::backlinks_cmd,
             commands::taxonomy_values_cmd,
             commands::taxonomy_variants_cmd,
