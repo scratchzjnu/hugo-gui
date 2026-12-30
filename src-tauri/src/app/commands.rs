@@ -858,6 +858,16 @@ pub fn github_disconnect() -> Result<(), String> {
     github::keychain_delete(github::KEYCHAIN_ACCOUNT).map_err(err)
 }
 
+/// Sign in with a personal access token instead of registering an OAuth App. The token is
+/// checked against GitHub (`GET /user`) before it replaces anything in the Keychain, so a
+/// bad paste leaves the previous state untouched and reports GitHub's own reason.
+#[tauri::command]
+pub fn github_sign_in_with_token(token: String) -> Result<Value, String> {
+    let acct = github::verify_personal_token(&token).map_err(err)?;
+    github::store_github_token(token.trim()).map_err(err)?;
+    Ok(json!({ "signed_in": true, "login": acct.login, "name": acct.name }))
+}
+
 // ---------- Settings / misc ----------
 
 #[tauri::command]

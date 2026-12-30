@@ -206,6 +206,25 @@ pub fn signed_in_account(token: &str) -> Result<AccountStatus> {
     Ok(AccountStatus { login, name })
 }
 
+/// Check a pasted personal access token before anything is written to the Keychain.
+/// Obvious paste accidents (empty, whitespace inside) are refused without a request;
+/// everything else is decided by GitHub itself through `GET /user`.
+pub fn verify_personal_token(token: &str) -> Result<AccountStatus> {
+    let t = token.trim();
+    if t.is_empty() {
+        return Err(AppError::Invalid("Paste a GitHub token first".into()));
+    }
+    if t.chars().any(char::is_whitespace) {
+        return Err(AppError::Invalid("A GitHub token never contains spaces or line breaks — paste only the token".into()));
+    }
+    signed_in_account(t).map_err(|e| {
+        // AppError's Display already prefixes "network error: "; do not stack two of them.
+        let reason = e.to_string();
+        let reason = reason.strip_prefix("network error: ").unwrap_or(&reason).to_string();
+        AppError::Network(format!("GitHub rejected the token: {reason}"))
+    })
+}
+
 /// GET/POST the GitHub REST API. An empty `token` sends no Authorization header, which is
 /// enough for public read-only endpoints (Actions runs of public repos); authenticated
 /// calls carry the bearer token and are pinned to the canonical api.github.com origin.
@@ -684,6 +703,45 @@ mod tests {
         std::env::remove_var("HUGOKIT_GITHUB_API_BASE");
         handle.join().unwrap();
         assert!(err.contains("no login"), "{err}");
+    }
+
+    #[test]
+    fn personal_token_is_verified_against_github_before_use() {
+        use std::io::{Read, Write};
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        for bad in ["", "   ", "ghp_two words", "ghp_line\nbreak"] {
+            let err = verify_personal_token(bad).unwrap_err().to_string();
+            assert!(err.contains("token") || err.contains("token"), "{err}");
+        }
+        // A good token is accepted with the account GitHub reports for it.
+        let (base, handle) = mock_json_server(vec![r#"{"login":"octocat","name":"Octo Cat"}"#]);
+        std::env::set_var("HUGOKIT_GITHUB_API_BASE", &base);
+        let acct = verify_personal_token("  ghp_validToken123  ").unwrap();
+        std::env::remove_var("HUGOKIT_GITHUB_API_BASE");
+        handle.join().unwrap();
+        assert_eq!(acct, AccountStatus { login: "octocat".into(), name: Some("Octo Cat".into()) });
+
+        // A token GitHub refuses (401 Bad credentials) is an error that says so.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            let body = r#"{"message":"Bad credentials"}"#;
+            let _ = stream.write_all(format!("HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).as_bytes());
+            req
+        });
+        std::env::set_var("HUGOKIT_GITHUB_API_BASE", format!("http://{addr}"));
+        let err = verify_personal_token("ghp_revokedToken").unwrap_err().to_string();
+        std::env::remove_var("HUGOKIT_GITHUB_API_BASE");
+        let req = handle.join().unwrap();
+        assert!(req.starts_with("GET /user"), "request was: {req}");
+        assert!(req.contains("Authorization: Bearer ghp_revokedToken"), "token was not sent as bearer: {req}");
+        assert!(err.contains("rejected") && err.contains("401") && err.contains("Bad credentials"), "{err}");
+        assert!(!err.contains("network error: network error"), "stacked prefix: {err}");
+        assert_eq!(err.matches("network error: ").count(), 1, "{err}");
     }
 
     #[test]

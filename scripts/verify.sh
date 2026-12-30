@@ -64,6 +64,16 @@ sys.exit(0 if helper in src and ordered in src else 1)
 PY
 check $? "credential helper answers username+password and -c precedes the subcommand"
 
+step "3d/5 personal-token sign-in path"
+# The alternative sign-in (no OAuth App needed) must stay wired end to end: command
+# registered in Rust, invoked from the Settings GitHub section, verified before storing.
+grep -q "commands::github_sign_in_with_token" "$ROOT/src-tauri/src/app/mod.rs" \
+  && grep -q "pub fn github_sign_in_with_token" "$ROOT/src-tauri/src/app/commands.rs" \
+  && grep -q 'call("github_sign_in_with_token"' "$ROOT/ui/src/main.ts" \
+  && grep -q "verify_personal_token(&token)" "$ROOT/src-tauri/src/app/commands.rs" \
+  && grep -q "github-token-signin" "$ROOT/ui/src/main.ts"
+check $? "personal access token sign-in: command registered, verified via GET /user, wired in Settings"
+
 step "4/5 release build"
 (cd "$ROOT/src-tauri" && cargo build --release 2>&1 | tail -1)
 check $? "cargo build --release"

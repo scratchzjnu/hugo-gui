@@ -105,6 +105,7 @@ pub fn run() {
             commands::github_poll_auth,
             commands::github_account_status,
             commands::github_disconnect,
+            commands::github_sign_in_with_token,
             commands::get_settings,
             commands::update_settings,
             commands::open_in_default_editor,

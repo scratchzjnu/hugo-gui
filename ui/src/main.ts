@@ -164,6 +164,21 @@ async function startGithubSignIn() {
   }
 }
 
+// Alternative to the device flow: a personal access token the user created themselves.
+// The command verifies it against GitHub before storing it; a bad paste only shows the error.
+async function signInWithGithubToken() {
+  const input = $("#set-gh-token") as HTMLInputElement | null;
+  try {
+    await call("github_sign_in_with_token", { token: input?.value ?? "" });
+    if (input) input.value = "";
+    await refreshGithub();
+    toast(`Signed in to GitHub${S.github?.login ? ` as ${S.github.login}` : ""}`);
+    render();
+  } catch {
+    // `call` already showed GitHub's reason (empty token, 401 Bad credentials, ...).
+  }
+}
+
 async function signOutGithub() {
   stopGithubPolling();
   S.githubAuth = null;
@@ -189,9 +204,16 @@ function githubSectionHtml(s: any): string {
       <div class="small">Open <b>${esc(auth.verification_uri)}</b> and enter code <b style="font-size:15px;letter-spacing:1px">${esc(auth.user_code)}</b>. Waiting for approval…</div>
       <button class="btn" id="github-open">Open GitHub</button> <button class="btn" id="github-copy">Copy Code</button> <button class="btn" id="github-signout">Cancel</button>`;
   }
+  const pat = g?.signed_in ? "" : `
+    <details id="gh-pat">
+      <summary class="small">Or sign in with a personal access token (no OAuth App needed)</summary>
+      <div class="small">Create a token at github.com/settings/tokens with <b>repo</b> and <b>workflow</b> (classic), or Contents + Workflows + Pages read and write (fine-grained). It is checked with GitHub before being stored in the Keychain.</div>
+      <div class="form-row"><label>Token</label><input id="set-gh-token" type="password" placeholder="ghp_… / github_pat_…" autocomplete="off" /></div>
+      <button class="btn" id="github-token-signin">Sign in with Token</button>
+    </details>`;
   return `<div class="small">${status}</div>
     <div class="form-row"><label>OAuth App Client ID</label><input id="set-gh-client" value="${esc(s.github_client_id ?? "")}" placeholder="Ov23li…" /></div>
-    <button class="btn" id="github-signin">Sign in to GitHub…</button>${g?.signed_in ? ` <button class="btn" id="github-signout">Sign Out</button>` : ""}`;
+    <button class="btn" id="github-signin">Sign in to GitHub…</button>${g?.signed_in ? ` <button class="btn" id="github-signout">Sign Out</button>` : ""}${pat}`;
 }
 async function refreshSites() {
   const res = await call("list_sites");
@@ -1005,6 +1027,7 @@ function bind() {
   on("#settings-retry-hugo", "click", async () => { await refreshHugo(); render(); });
   on("#github-signin", "click", () => { void startGithubSignIn(); });
   on("#github-signout", "click", () => { void signOutGithub(); });
+  on("#github-token-signin", "click", () => { void signInWithGithubToken(); });
   on("#github-open", "click", () => { const a = S.githubAuth; if (a) call("open_url", { url: a.verification_uri }).catch(() => null); });
   on("#github-copy", "click", () => { const a = S.githubAuth; if (a) { navigator.clipboard?.writeText(a.user_code); toast("Copied"); } });
   on("#settings-install-hugo", "click", async () => {
