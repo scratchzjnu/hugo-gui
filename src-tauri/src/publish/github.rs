@@ -156,6 +156,9 @@ pub fn poll_device_token(device: &DeviceCode) -> Result<Option<String>> {
     }
 }
 
+/// GET/POST the GitHub REST API. An empty `token` sends no Authorization header, which is
+/// enough for public read-only endpoints (Actions runs of public repos); authenticated
+/// calls carry the bearer token and are pinned to the canonical api.github.com origin.
 pub fn github_api(method: &str, path: &str, token: &str) -> Result<Value> {
     let base = api_base();
     let url = format!("{base}{path}");
@@ -166,9 +169,13 @@ pub fn github_api(method: &str, path: &str, token: &str) -> Result<Value> {
     } else if !url.starts_with("http://127.0.0.1:") {
         return Err(AppError::Invalid("refusing to send GitHub token to a non-loopback test endpoint".into()));
     }
-    let out = Command::new("/usr/bin/curl")
-        .args(["--fail", "--silent", "--show-error", "--max-time", "30", "-X", method, "-H", &format!("Authorization: Bearer {token}"), "-H", "Accept: application/vnd.github+json", "-H", "User-Agent: hugokit-rs", &url])
-        .output()?;
+    let mut cmd = Command::new("/usr/bin/curl");
+    cmd.args(["--fail", "--silent", "--show-error", "--max-time", "30", "--retry", "3", "--retry-delay", "2", "-X", method]);
+    if !token.is_empty() {
+        cmd.args(["-H", &format!("Authorization: Bearer {token}")]);
+    }
+    cmd.args(["-H", "Accept: application/vnd.github+json", "-H", "User-Agent: hugokit-rs", &url]);
+    let out = cmd.output()?;
     if !out.status.success() {
         return Err(AppError::Network(redact_token(&String::from_utf8_lossy(&out.stderr), token)));
     }

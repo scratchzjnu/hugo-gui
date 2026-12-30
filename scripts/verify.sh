@@ -19,6 +19,24 @@ grep -q "frame-src http://localhost:\* http://127.0.0.1:\*" "$ROOT/src-tauri/tau
   && grep -q "NSAllowsLocalNetworking" "$ROOT/scripts/bundle-macos.sh"
 check $? "CSP + ATS allow local preview iframes"
 
+step "1c/5 skill setup (setup-matt-pocock-skills: local-markdown issue tracker)"
+# Repo config written by the setup-matt-pocock-skills skill: AGENTS.md block, docs/agents/*,
+# single-context glossary + ADRs, and every issue as its own numbered file with a Status line.
+setup_ok=1
+grep -q "^### Issue tracker" "$ROOT/AGENTS.md" || setup_ok=0
+grep -q "^# Issue tracker: Local Markdown" "$ROOT/docs/agents/issue-tracker.md" || setup_ok=0
+for f in docs/agents/triage-labels.md docs/agents/domain.md GLOSSARY.md .scratch/hugokit-replica/spec.md; do
+  [ -f "$ROOT/$f" ] || setup_ok=0
+done
+[ "$(ls "$ROOT"/docs/adr/[0-9]*.md 2>/dev/null | wc -l | tr -d ' ')" -ge 4 ] || setup_ok=0
+issue_count=$(ls "$ROOT"/.scratch/hugokit-replica/issues/[0-9][0-9]-*.md 2>/dev/null | wc -l | tr -d ' ')
+status_count=$(grep -l "^Status: " "$ROOT"/.scratch/hugokit-replica/issues/[0-9][0-9]-*.md 2>/dev/null | wc -l | tr -d ' ')
+[ "$issue_count" -ge 24 ] || setup_ok=0
+[ "$issue_count" = "$status_count" ] || setup_ok=0
+[ -L "$HOME/.workbuddy/skills/setup-matt-pocock-skills" ] || setup_ok=0
+[ $setup_ok -eq 1 ]
+check $? "skill setup present: docs/agents + AGENTS.md block + $issue_count numbered issues (all with Status:)"
+
 step "2/5 cargo test"
 (cd "$ROOT/src-tauri" && cargo test 2>&1 | grep -E "^test result|FAILED")
 check ${PIPESTATUS[0]:-0} "cargo test"

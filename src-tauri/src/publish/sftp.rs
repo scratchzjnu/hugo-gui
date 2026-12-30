@@ -39,6 +39,18 @@ impl HostTarget {
     }
 }
 
+/// File that remembers SFTP host keys (trust on first use). Kept inside the app's
+/// Application Support directory so the app never rewrites the user's ~/.ssh/known_hosts.
+/// `HUGOKIT_KNOWN_HOSTS` overrides it (used by tests).
+pub fn known_hosts_file() -> PathBuf {
+    if let Ok(v) = std::env::var("HUGOKIT_KNOWN_HOSTS") {
+        if !v.trim().is_empty() {
+            return PathBuf::from(v);
+        }
+    }
+    crate::domain::paths::app_support_dir().join("known_hosts")
+}
+
 /// Parse a pasted URL like `sftp://user@ssh.example.com:22/www` into host + port (HugoKit keeps the server).
 pub fn parse_host_input(input: &str) -> (String, Option<u16>) {
     let trimmed = input.trim().trim_start_matches("sftp://").trim_start_matches("ftp://");
@@ -185,7 +197,15 @@ impl SystemTransport {
         if let Some(key) = &self.key_path {
             cmd.args(["-i", key.to_str().unwrap_or("")]);
         }
-        cmd.args(["-P", &self.target.port.to_string(), "-o", "BatchMode=no", "-o", "StrictHostKeyChecking=accept-new", "-b", batch_file.to_str().unwrap_or(""), &dest_arg]);
+        // Trust-on-first-use keys for publishing hosts live in the app's own data directory,
+        // never in the user's ~/.ssh/known_hosts. The path contains a space ("Application
+        // Support"), hence the quotes inside the -o argument.
+        let known = known_hosts_file();
+        if let Some(parent) = known.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let known_opt = format!("UserKnownHostsFile=\"{}\"", known.display());
+        cmd.args(["-P", &self.target.port.to_string(), "-o", "BatchMode=no", "-o", "StrictHostKeyChecking=accept-new", "-o", &known_opt, "-b", batch_file.to_str().unwrap_or(""), &dest_arg]);
         Ok(cmd)
     }
 }
@@ -193,10 +213,7 @@ impl SystemTransport {
 impl Transport for SystemTransport {
     fn ensure_dir(&self, remote_dir: &str) -> Result<()> {
         match self.target.protocol {
-            Protocol::Sftp => {
-                let batch = format!("- mkdir -p {}\n", shell_safe(remote_dir));
-                self.run_sftp_batch(&batch)
-            }
+            Protocol::Sftp => self.run_sftp_batch(&sftp_mkdir_batch(remote_dir)),
             Protocol::Ftp => Ok(()), // curl --ftp-create-dirs handles directories
         }
     }
@@ -259,14 +276,57 @@ impl Transport for SystemTransport {
                 self.run_sftp_batch(&batch)
             }
             Protocol::Ftp => {
-                let url = self.ftp_url(remote_path);
+                // `-Q "DELE file"` runs after login; the URL that follows must still succeed,
+                // so point curl at the parent directory (a listing) rather than at the file we
+                // just deleted — a HEAD of the removed file fails with "78 The file does not
+                // exist" even though the DELE worked (found by the live FTPS test).
+                let (quote, dir_url) = ftp_delete_target(&self.target.host, self.target.port, remote_path);
                 let mut cmd = Command::new("/usr/bin/curl");
-                cmd.args(["--silent", "--show-error", "--ssl-reqd", "--tlsv1.2", "-Q", &format!("DELE {remote_path}"), "-u", &format!("{}:{}", self.target.user, self.password.clone().unwrap_or_default()), &url, "--head"]);
+                cmd.args(["--silent", "--show-error", "--ssl-reqd", "--tlsv1.2", "-Q", &quote, "-u", &format!("{}:{}", self.target.user, self.password.clone().unwrap_or_default()), "-o", "/dev/null", &dir_url]);
                 let out = crate::publish::cancel::run_capture(&mut cmd).map_err(map_cancel_io)?;
-                if out.status.success() { Ok(()) } else if crate::publish::cancel::is_cancelled() { Err(AppError::Invalid("Publish cancelled".into())) } else { Err(AppError::Network(String::from_utf8_lossy(&out.stderr).to_string())) }
+                if out.status.success() {
+                    return Ok(());
+                }
+                if crate::publish::cancel::is_cancelled() {
+                    return Err(AppError::Invalid("Publish cancelled".into()));
+                }
+                // Already gone on the server counts as deleted (idempotent retries).
+                let stderr_text = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                if stderr_text.to_lowercase().contains("no such file") {
+                    return Ok(());
+                }
+                Err(AppError::Network(format!("FTP delete failed for {remote_path}: {stderr_text}")))
             }
         }
     }
+}
+
+/// Arguments for deleting one remote file over FTP: the `-Q DELE` post-login command and
+/// the URL curl visits afterwards. The URL must be the parent directory (a listing); a HEAD
+/// of the deleted file itself fails with "78 The file does not exist" after a successful DELE.
+pub fn ftp_delete_target(host: &str, port: u16, remote_path: &str) -> (String, String) {
+    let parent = parent_dir(remote_path);
+    (format!("DELE {remote_path}"), format!("ftp://{host}:{port}{}/", parent.trim_end_matches('/')))
+}
+
+/// Build an sftp batch that creates `remote_dir` and every missing parent.
+///
+/// The OpenSSH `sftp` shipped with macOS (9.9p2) has no `mkdir -p` ("Invalid flag -p"),
+/// and a failed `mkdir` under the batch `-` prefix is only silenced, not creating the
+/// directory. So create one component at a time, each prefixed with `-` (ignore errors):
+/// already-existing components fail harmlessly and the rest still get created.
+pub fn sftp_mkdir_batch(remote_dir: &str) -> String {
+    let absolute = remote_dir.starts_with('/');
+    let mut out = String::new();
+    let mut prefix = String::new();
+    for part in remote_dir.split('/').filter(|p| !p.is_empty()) {
+        if absolute || !prefix.is_empty() {
+            prefix.push('/');
+        }
+        prefix.push_str(part);
+        out.push_str(&format!("- mkdir {}\n", shell_safe(&prefix)));
+    }
+    out
 }
 
 fn curl_config_escape(s: &str) -> String {
@@ -488,6 +548,39 @@ mod tests {
         // Quotes and backslashes are escaped inside config values.
         let esc = curl_batch_config(&[], &[("/tmp/a\"b".into(), "ftp://h/x".into())]);
         assert!(esc.contains("upload-file = \"/tmp/a\\\"b\""), "{esc}");
+    }
+
+    #[test]
+    fn mkdir_batch_creates_each_component_without_gnu_p_flag() {
+        // macOS sftp rejects `mkdir -p`; the batch must walk components and ignore errors.
+        let batch = sftp_mkdir_batch("/www/example.com/a/b");
+        assert_eq!(batch, "- mkdir /www\n- mkdir /www/example.com\n- mkdir /www/example.com/a\n- mkdir /www/example.com/a/b\n");
+        assert!(!batch.contains("mkdir -p"), "{batch}");
+        let rel = sftp_mkdir_batch("www/img/2026");
+        assert_eq!(rel, "- mkdir www\n- mkdir www/img\n- mkdir www/img/2026\n");
+        assert_eq!(sftp_mkdir_batch("/"), "");
+        assert_eq!(sftp_mkdir_batch("/www/"), "- mkdir /www\n");
+    }
+
+    #[test]
+    fn ftp_delete_points_curl_at_the_parent_directory() {
+        let (quote, url) = ftp_delete_target("ftp.example.com", 21, "/www/blog/old.html");
+        assert_eq!(quote, "DELE /www/blog/old.html");
+        assert_eq!(url, "ftp://ftp.example.com:21/www/blog/");
+        let (q2, url2) = ftp_delete_target("h", 2121, "/top.html");
+        assert_eq!(q2, "DELE /top.html");
+        assert_eq!(url2, "ftp://h:2121/");
+    }
+
+    #[test]
+    fn known_hosts_lives_in_the_app_support_directory() {
+        // Default resolution (no override) must stay out of ~/.ssh.
+        if std::env::var("HUGOKIT_KNOWN_HOSTS").is_ok() {
+            return;
+        }
+        let p = known_hosts_file();
+        assert!(p.ends_with("hugokit-rs/known_hosts"), "{p:?}");
+        assert!(!p.to_string_lossy().contains(".ssh"), "{p:?}");
     }
 
     #[test]

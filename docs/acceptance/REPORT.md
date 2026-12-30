@@ -8,7 +8,8 @@
 
 | 检查 | 命令 | 结果 |
 | --- | --- | --- |
-| 单元测试 | `cd src-tauri && cargo test --lib` | 117 passed, 0 failed, 5 ignored（5 个 `#[ignore]` 手动测试全部已在本机跑通：真实 `.pkg` 解包、Dart Sass 联网下载安装、Dart Sass 装到系统 Hugo 旁、真实 GitHub OAuth 端点 404 探测、真实通知横幅） |
+| 单元测试 | `cd src-tauri && cargo test --lib` | 120 passed, 0 failed, 5 ignored（5 个 `#[ignore]` 手动测试全部已在本机跑通：真实 `.pkg` 解包、Dart Sass 联网下载安装、Dart Sass 装到系统 Hugo 旁、真实 GitHub OAuth 端点 404 探测、真实通知横幅） |
+| 实机联外/联远端测试（opt-in） | `HUGOKIT_LIVE_PYTHON=<venv python> scripts/live-hosts/run.sh`（即 `cargo test --test live_hosts -- --ignored`） | 4 passed：真实 SFTP 服务器增量发布、真实显式 TLS FTP 服务器增量发布（含 53 文件分批）、真实 `api.github.com` Actions run 轮询、真实登录钥匙串 token 往返；第 5 个 `github_device_flow_authorizes_a_real_account` 保留为人工验收（见 §4） |
 | 集成测试（真实 Hugo） | `cargo test --test integration` | 4 passed（探测、Starter 建站并构建、隔离 Check 评分、Server 起停 + HTTP 探活） |
 | 资源回归测试 | `cargo test --test tray_icon_decode` | 1 passed（内嵌托盘 PNG 解码为 22×22 RGBA） |
 | Lint | `cargo clippy --all-targets` | 0 warning |
@@ -16,7 +17,7 @@
 | 前端产物 | `npm run build` | `ui/dist` 生成（JS ≈ 92.9 KB，CSS ≈ 9.8 KB） |
 | 前端单测 | `cd ui && npm test` | 12 passed（`tests/complete.test.mjs` 9：`[[` 页面链接、`{{` 站点短代码/内置短代码/模板片段、短代码参数提示、relref 归一化、接受与光标位；`tests/drop.test.mjs` 3：拖放坐标换算、光标范围换算、按落点插入） |
 
-单测分布（2026-12-30 第六轮补充后，共 122 = 117 passed + 5 ignored）：app 20（platform 5 含 1 ignored / update 5 / urlscheme 5 / reference 2 / diagnostics 1 / qr 2）、check 18（fixes 12 / health 6）、config 6、content 21（frontmatter 4 / media 4 / pages 13 含 op_tests 5）、domain 11（paths 2 / site 3 / snapshot 4 / starter 2）、hugo 23（command 4 / detect 3 / install 10 含 2 ignored / log 2 / server 2）、publish 25（cancel 2 / github 11 含 1 ignored / manifest 4 / sftp 5 / tests 2）。
+单测分布（2026-12-30 第七轮补充后，共 125 = 120 passed + 5 ignored）：app 20（platform 5 含 1 ignored / update 5 / urlscheme 5 / reference 2 / diagnostics 1 / qr 2）、check 18（fixes 12 / health 6）、config 6、content 21（frontmatter 4 / media 4 / pages 13 含 op_tests 5）、domain 11（paths 2 / site 3 / snapshot 4 / starter 2）、hugo 23（command 4 / detect 3 / install 10 含 2 ignored / log 2 / server 2）、publish 28（cancel 2 / github 11 含 1 ignored / manifest 4 / sftp 8 / tests 2）；另 `tests/live_hosts.rs` 5 个 `#[ignore]` 实机测试（4 个经 run.sh 自动执行通过）。
 
 逐条功能对照见 `docs/acceptance/PARITY.md`（F01–F12 每条目 → 代码位置 + 守护测试）。
 
@@ -117,6 +118,28 @@ ALL GREEN
 
 **真实 GitHub OAuth 端点探测**：`github::curl_post` 改为 `--write-out %{http_code}` 读状态码与响应体，错误信息直接带 GitHub 的 OAuth 错误 JSON（回环 404 单测 `curl_post_surfaces_the_http_error_body`）；`#[ignore]` 测试 `real_github_device_endpoint_rejects_unknown_client` 用占位 client_id 请求真实 `https://github.com/login/device/code`，得到 `GitHub returned HTTP 404: {"error":"Not Found"}`——真实端点可达、请求格式与错误解析一致。真实授权仍缺已注册 OAuth App 的 client id。
 
+### 2.7 第七轮实机联外/联远端验收与修复
+
+前几轮遗留的「需外部凭据或主机」项本轮逐条实做。前三个用本地真实协议服务器承载（`scripts/live-hosts/`：`sftp_server.py` 为 paramiko 的 SSH/SFTP 服务端，`ftps_server.py` 为 pyftpdlib 的显式 TLS FTP 服务端；`run.sh` 一次生成临时密钥/自签 CA、拉起两台服务并跑测试），客户端一律走应用自身的 `/usr/bin/sftp`、`/usr/bin/curl`、`/usr/bin/security` 代码路径，不 mock。
+
+| 实机项 | 做法 | 结果 |
+| --- | --- | --- |
+| 真实 SFTP 增量发布 | 应用 `SystemTransport`（密钥文件、`StrictHostKeyChecking=accept-new`）→ 本地 SFTP 服务：首传 4 文件（含 `posts/hello/index.html` 嵌套目录、`.htaccess`）→ 二次 0 上传 → 改 1 删 1 增 1 深层页 → 持久化 manifest 重载后再跑 0 上传；`test_connection` 同路 | `publishes_incrementally_to_a_real_sftp_server` ok |
+| 真实 FTPS 增量发布 | 应用 `SystemTransport`（`--ssl-reqd --tlsv1.2`，自签 CA 经 `CURL_CA_BUNDLE` 真实校验，未禁用校验）→ 本地 FTPS 服务：同样三阶段增量 + 单文件非批处理 + 53 文件批量（跨 2 次登录）全部落盘 | `publishes_incrementally_to_a_real_ftps_server` ok |
+| 真实 GitHub Actions run 轮询 | 无 token（公共只读）直连 `api.github.com/repos/gohugoio/hugo/actions/runs`，取最新 run（id 52711229010，sha `80cf61df…`，completed/success）交 `poll_workflow_run`；另测不存在 sha | `real_github_actions_runs_api_reports_a_real_run` ok（`success` / `no run found`） |
+| 真实登录钥匙串 token 往返 | 应用 `keychain_store/load/delete` 对真实登录钥匙串：写入 → 读回 → `-U` 轮换 → 删除，用一次性账号 `hugokit-live-test-token`，不触碰 `github-token` 项 | `keychain_round_trips_the_github_token` ok |
+
+**实机发现并修复的缺陷（均加回归测试/守卫）**：
+
+1. **macOS `sftp` 没有 `mkdir -p`**：`ensure_dir` 原发 `- mkdir -p <dir>`，OpenSSH 9.9p2 回 `mkdir: Invalid flag -p`，`-` 前缀只静默错误并不建目录，任何嵌套路径的 `put` 都会失败（真实 Hugo 产物含 `posts/hello/index.html` 这类路径）。修复：`sftp_mkdir_batch` 按路径分量逐级 `- mkdir`；测试 `mkdir_batch_creates_each_component_without_gnu_p_flag`。
+2. **FTP 删除必然报失败**：原实现 `curl -Q "DELE 文件" <文件URL> --head`，DELE 成功后对已删文件的 HEAD 得 `curl (78) The file does not exist`，退出码非零 → 计入 `failed_deletes`、manifest 永不清理，每次发布重复失败。修复：`ftp_delete_target` 让 DELE 后访问父目录列表；服务端答 550/no such file 视为已删（幂等重试）；测试 `ftp_delete_points_curl_at_the_parent_directory`。
+3. **SFTP 主机密钥写进用户 `~/.ssh/known_hosts`**：改为应用自有 `~/Library/Application Support/hugokit-rs/known_hosts`（`known_hosts_file`，`HUGOKIT_KNOWN_HOSTS` 可覆盖）；实跑前后 `~/.ssh/known_hosts` 的 sha 与 mtime 不变；测试 `known_hosts_lives_in_the_app_support_directory`。
+4. **`github_api` 无 token 也发 `Authorization: Bearer`（空值）且无重试**：改为空 token 不发该头（公共只读端点可用），并加 `--retry 3 --retry-delay 2`（首次实跑经本机代理遇瞬时 502，重试后成功）。
+
+**仍需人工的一项**：真实 GitHub OAuth App 的设备码授权。设备码只发给已注册的 OAuth App，批准须账号持有人在浏览器完成，本机没有 `HUGOKIT_GITHUB_CLIENT_ID`。已备好人工验收命令：`HUGOKIT_GITHUB_CLIENT_ID=<client id> cargo test --test live_hosts -- --ignored github_device_flow_authorizes_a_real_account --nocapture`，依次执行应用自身的 `start_device_flow`（打印 user code 与 `https://github.com/login/device`）→ `poll_device_token`（写入 Keychain）→ `github_api GET /user` 确认登录名。授权之后的推送与写入 workflow 同需该 token。
+
+**技能包配置复核（setup-matt-pocock-skills）**：`docs/agents/{issue-tracker,triage-labels,domain}.md`、`AGENTS.md` 的 `## Agent skills` 块、`GLOSSARY.md`、`docs/adr/0001–0004` 均在位；`.scratch/hugokit-replica/spec.md` 与 `issues/01–25` 共 25 份，全部带 `Status:` 行；`~/.workbuddy/skills/setup-matt-pocock-skills` 为指向 magpie 技能目录的软链（技能正文 `name: setup-matt-pocock-skills`）。`scripts/verify.sh` 新增 1c 步把上述检查固化，每次验收自动复核。
+
 ## 3. 功能清单对照（F01–F12）
 
 | 域 | 状态 | 说明与证据 |
@@ -141,12 +164,12 @@ ALL GREEN
 | 窗口像素截图 | 已取得 | 本机存在 Aqua 会话（前几轮误判为无显示器）。`docs/acceptance/screenshots/` 7 张真实截图：编辑器、SCSS Starter 分栏预览、Check 评分、Site 配置、媒体库、Reference 对话框、通知横幅；见 §2.6 |
 | 菜单栏图标视觉状态 | 未单独截图 | 已能截图，但本轮未单独截取菜单栏托盘图标；图标解码、菜单构建、状态切换有 `app::platform` 单测与 tray_icon_decode 集成测试 |
 | 原生通知弹窗 | 已实际弹出 | 本机真实弹出横幅并截图（`07-notification-banner.jpg`）；`#[ignore]` 测试 `posts_a_real_notification_banner` 通过；另有 `applescript_for_notification` 转义单测 + `NotificationSettings` 门控单测 |
-| GitHub OAuth device flow 与真实远端推送 | 真实端点已探测；授权/写入未联 | 对真实 `github.com/login/device/code` 以占位 client_id 取得 `HTTP 404 {"error":"Not Found"}`（`real_github_device_endpoint_rejects_unknown_client`），错误体已透传到应用错误信息（`curl_post` 改读状态码）。完整授权需真实 GitHub Client ID 与账号（`HUGOKIT_GITHUB_CLIENT_ID`）。协议层已用本地回环 HTTP + 真 curl 跑通（设备码、轮询 pending/slow_down/access_token、runs 状态推进与超时）；另覆盖 workflow 生成、URL/token 白名单、脱敏等纯逻辑单测 |
-| SFTP/FTP 真实远端上传 | 未做实机 | 需要目标主机与 sshpass。已覆盖 manifest 差异、上传顺序、删除重试、协议解析单测；命令层实现完整 |
+| GitHub OAuth device flow 与真实远端推送 | 端点与 Keychain 已实测；账号授权需人工 | 真实 `github.com/login/device/code` 对占位 client_id 回 `HTTP 404 {"error":"Not Found"}` 且错误体透传（`real_github_device_endpoint_rejects_unknown_client`）；真实登录钥匙串 token 写入/轮换/删除实跑通过（`keychain_round_trips_the_github_token`）；真实 `api.github.com` 的 Actions run 轮询实跑通过（`real_github_actions_runs_api_reports_a_real_run`，§2.7）。设备码只发给已注册 OAuth App，批准须账号持有人在浏览器完成——本机无 `HUGOKIT_GITHUB_CLIENT_ID`，已备一键人工验收 `github_device_flow_authorizes_a_real_account`；授权后的推送/写 workflow 同需该 token |
+| SFTP/FTP 真实远端上传 | 已对真实协议服务器实机通过 | §2.7：真实 SSH/SFTP 服务器（paramiko）与真实显式 TLS FTP 服务器（pyftpdlib）上，应用自身的 `sftp`/`curl` 路径完成增量三阶段、大批量（53 文件分 2 次登录）与删除，实跑暴露并修复 3 个真实缺陷（sftp 无 `mkdir -p`、FTP 删除后 HEAD 必败、主机密钥写入用户 `~/.ssh/known_hosts`）。SFTP 口令登录（sshpass）本机未装，未执行 |
 | Sparkle 式自动替换安装 | 部分 | 改为"检查→release notes→确认→下载 DMG 并打开"，由用户拖入 Applications；未签名应用不能静默自更 |
 | Sparkle appcast / 系统画像禁用 | 符合 | 更新检查仅带通用 User-Agent，无任何设备或用户标识 |
 
-第三轮关闭了原列 6 项未闭环；第四轮关闭「统计」中 5 项；第五轮关闭剩余 4 处简化中的 3 处并为 Hugo 0.170+ 变更补齐 Dart Sass 注入与按需下载；第六轮关闭最后 1 处简化（Starter 改用 SCSS + Dart Sass，真实 Sass 2.3.0 装入并构建通过），并以真实窗口截图完成界面验收、修复 Split 预览 iframe 被 CSP+ATS 拦截的缺陷、实测原生通知横幅与真实 GitHub OAuth 端点 404。现 **未实现功能缺口 0 项、明确简化 0 处**；仅剩需外部凭据/主机的联外项逐条列在 `PARITY.md` 末尾「统计」，不在本文重复。
+第三轮关闭了原列 6 项未闭环；第四轮关闭「统计」中 5 项；第五轮关闭剩余 4 处简化中的 3 处并为 Hugo 0.170+ 变更补齐 Dart Sass 注入与按需下载；第六轮关闭最后 1 处简化（Starter 改用 SCSS + Dart Sass，真实 Sass 2.3.0 装入并构建通过），并以真实窗口截图完成界面验收、修复 Split 预览 iframe 被 CSP+ATS 拦截的缺陷、实测原生通知横幅与真实 GitHub OAuth 端点 404。第七轮把剩余「需外网/远端」项实做：真实 `api.github.com` Actions run 轮询、真实 SFTP 与显式 TLS FTP 服务器上的增量发布、真实登录钥匙串 token 往返，均通过并修掉 4 个实机缺陷（§2.7），`verify.sh` 增 1c 步守卫技能包配置。现 **未实现功能缺口 0 项、明确简化 0 处**；唯一未执行项是需账号持有人在浏览器批准的真实 GitHub OAuth 设备码授权（人工验收命令已备），逐条列在 `PARITY.md` 末尾「统计」。
 
 ## 5. 打包
 
