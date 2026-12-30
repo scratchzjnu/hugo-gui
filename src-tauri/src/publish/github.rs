@@ -618,7 +618,7 @@ pub fn prepare_github_target(site_root: &Path, target: &GitHubPagesTarget, token
         }
     } else if origin.starts_with("git@github.com:") && target.strategy == GitHubStrategy::GitHubActions {
         // The Pages REST API needs a token; an SSH key can push but cannot switch Pages on.
-        actions.push("GitHub Pages is still off: with no token HugoKit cannot call the Pages API — after this push set Settings → Pages → Source to GitHub Actions once".into());
+        actions.push("With no token HugoKit cannot call the Pages API to check or switch Pages on — if this repository has never been published, set Settings → Pages → Source to GitHub Actions once".into());
     }
     let _ = doc;
     Ok(actions)

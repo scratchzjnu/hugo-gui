@@ -97,7 +97,7 @@ grep -q "is_transient_poll_failure(&e) => return Ok(None)" "$ROOT/src-tauri/src/
   && grep -q "GitHub sign-in expired" "$ROOT/ui/src/main.ts" \
   && grep -q "Date.now() + (Number(device.expires_in) || 900) \* 1000" "$ROOT/ui/src/main.ts" \
   && grep -q "pushed_authenticated = token.is_some() || detect_github_ssh_identity().is_some()" "$ROOT/src-tauri/src/publish/github.rs" \
-  && grep -q "GitHub Pages is still off" "$ROOT/src-tauri/src/publish/github.rs"
+  && grep -q "cannot call the Pages API to check or switch Pages on" "$ROOT/src-tauri/src/publish/github.rs"
 check $? "transient poll failures stay pending, the UI stops at expires_in, SSH pushes poll the workflow run"
 
 step "4/5 release build"

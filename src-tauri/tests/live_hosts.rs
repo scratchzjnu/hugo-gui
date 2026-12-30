@@ -378,7 +378,8 @@ fn real_ssh_push_publishes_a_site_on_github() {
         .expect("git clone over the detected SSH key");
     assert!(clone.status.success(), "clone {repo}: {}", String::from_utf8_lossy(&clone.stderr));
     write(root, "hugo.toml", "title = \"HugoKit RS live publish\"\n");
-    write(root, "content/_index.md", "---\ntitle: Home\n---\nPushed by HugoKit RS from a real Mac.\n");
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    write(root, "content/_index.md", &format!("---\ntitle: Home\n---\nPushed by HugoKit RS from a real Mac at {stamp}.\n"));
     write(root, "layouts/index.html", "<!doctype html><title>{{ .Site.Title }}</title><h1>{{ .Title }}</h1>\n");
     let target = GitHubPagesTarget {
         repo: repo.clone(),
@@ -424,4 +425,94 @@ fn real_ssh_push_publishes_a_site_on_github() {
     let config = fs::read_to_string(root.join(".git/config")).unwrap();
     assert!(config.contains(&format!("git@github.com:{repo}.git")), "origin is not the SSH remote: {config}");
     println!("real SSH push of {head} to {repo}: Actions concluded {conclusion}");
+}
+/// The token path end to end, against a real repository: the token the app stored in the
+/// login Keychain (from a real device-flow approval) is read back through
+/// `load_github_token`, the Pages API is used to switch Pages on, the commit is pushed over
+/// HTTPS with the app's inline credential helper, the run is followed with the token, and
+/// the deployed site must answer. This is the run that has to come back green.
+///
+///   HUGOKIT_LIVE_GITHUB_REPO=owner/name \
+///     cargo test --test live_hosts -- --ignored real_token_publish_enables_pages_and_publishes --nocapture
+#[test]
+#[ignore = "live: needs a signed-in token in the login Keychain and HUGOKIT_LIVE_GITHUB_REPO; turns Pages on and pushes"]
+fn real_token_publish_enables_pages_and_publishes() {
+    use hugokit_rs::publish::github::{prepare_and_publish_github_pages, GitHubPagesTarget, GitHubStrategy, WORKFLOW_PATH};
+    let repo = required("HUGOKIT_LIVE_GITHUB_REPO");
+    let token = load_github_token().expect("read the login Keychain").expect("sign in first: no github-token in the login Keychain");
+    let (owner, name) = repo.split_once('/').expect("HUGOKIT_LIVE_GITHUB_REPO=owner/name");
+    let me = github_api("GET", "/user", &token).expect("GET /user with the stored token");
+    println!("token in Keychain authenticates as {}", me["login"]);
+
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    // Same starting point as the SSH test: the repository's real history, so the push can
+    // fast-forward. Cloned over the SSH key (the token branch is exercised by the push);
+    // github.com's HTTPS proxy answered CONNECT 502 on the first attempt of this test.
+    let id = detect_github_ssh_identity().expect("an SSH key for github.com");
+    let cloned = std::process::Command::new("git")
+        .env("GIT_SSH_COMMAND", format!("ssh -i {} -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new", id.key_path))
+        .args(["clone", "-q", &format!("git@github.com:{repo}.git"), "."])
+        .current_dir(root)
+        .output()
+        .expect("git clone");
+    assert!(cloned.status.success(), "clone {repo}: {}", String::from_utf8_lossy(&cloned.stderr));
+    write(root, "hugo.toml", "title = \"HugoKit RS live publish\"\n");
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    write(root, "content/_index.md", &format!("---\ntitle: Home\n---\nPublished by HugoKit RS with the token from the Mac Keychain at {stamp}.\n"));
+    write(root, "layouts/index.html", "<!doctype html><title>{{ .Site.Title }}</title><h1>{{ .Title }}</h1>\n");
+    let target = GitHubPagesTarget {
+        repo: repo.clone(),
+        branch: "main".into(),
+        strategy: GitHubStrategy::GitHubActions,
+        base_url: format!("https://{owner}.github.io/{name}/"),
+    };
+
+    let res = prepare_and_publish_github_pages(root, &target, Some(&token)).expect("token publish");
+    for s in &res.steps {
+        println!("step: {s}");
+    }
+    println!("verdict: ok={} message={} live_ok={:?}", res.ok, res.message, res.live_ok);
+    assert!(res.steps.iter().any(|s| s == "Pushed to main"), "push never landed: {:?}", res.steps);
+    assert!(res.ok, "publish did not succeed: {} {:?}", res.message, res.steps);
+    assert_eq!(res.message, "Published");
+
+    // GitHub itself says Pages is on, in the workflow build type the app asked for.
+    let pages = github_api("GET", &format!("/repos/{repo}/pages"), &token).expect("Pages is enabled");
+    assert_eq!(pages["build_type"], "workflow", "unexpected Pages config: {pages}");
+    println!("pages: html_url={} build_type={} status={}", pages["html_url"], pages["build_type"], pages["status"]);
+
+    // The run GitHub recorded for our commit finished green, with the workflow the app wrote.
+    let head = String::from_utf8_lossy(&std::process::Command::new("git").current_dir(root).args(["rev-parse", "HEAD"]).output().unwrap().stdout).trim().to_string();
+    let runs = github_api("GET", &format!("/repos/{repo}/actions/workflows/hugo-deploy.yml/runs?head_sha={head}"), &token).expect("runs API");
+    let run = &runs["workflow_runs"][0];
+    println!("run id={} status={} conclusion={} url={}", run["id"], run["status"], run["conclusion"], run["html_url"]);
+    assert_eq!(run["conclusion"], "success", "run not green: {run}");
+    let jobs = github_api("GET", &format!("/repos/{repo}/actions/runs/{}/jobs", run["id"]), &token).expect("jobs API");
+    for j in jobs["jobs"].as_array().cloned().unwrap_or_default() {
+        println!("job {} -> {}", j["name"], j["conclusion"]);
+        assert_eq!(j["conclusion"], "success", "job failed: {j}");
+    }
+    let tree = String::from_utf8_lossy(&std::process::Command::new("git").current_dir(root).args(["ls-tree", "-r", "--name-only", "HEAD"]).output().unwrap().stdout).to_string();
+    assert!(tree.contains(WORKFLOW_PATH), "workflow missing from pushed tree: {tree}");
+
+    // The deployed site itself answers with the page the workflow built.
+    let mut served = String::new();
+    let mut last_code = String::new();
+    for _ in 0..12 {
+        let out = std::process::Command::new("/usr/bin/curl")
+            .args(["--silent", "--location", "--max-time", "20", "--write-out", "\n%{http_code}", &target.base_url])
+            .output()
+            .expect("curl the pages site");
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        let (body, code) = text.rsplit_once('\n').unwrap_or(("", text.as_str()));
+        last_code = code.trim().to_string();
+        served = body.to_string();
+        if last_code == "200" && served.contains("HugoKit RS live publish") { break; }
+        std::thread::sleep(Duration::from_secs(6));
+    }
+    println!("GET {} -> {} ({} bytes)", target.base_url, last_code, served.len());
+    assert_eq!(last_code, "200", "pages site did not answer 200: {served:.200}");
+    assert!(served.contains("Home"), "pages site is not our page: {served:.300}");
+    println!("token publish is live at {}", target.base_url);
 }

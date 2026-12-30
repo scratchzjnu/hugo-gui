@@ -31,4 +31,4 @@ Stop hook 指出：没有任何一次真实仓库（github.com）的推送 / wor
   3. 再推 `10a3d9a`：run 52757481476，`build` job 全部步骤 success（Setup Hugo 下载 extended deb 成功、Build 成功、upload-pages-artifact 成功），`deploy` job 在 `actions/deploy-pages` 失败——因为仓库的 Pages 尚未开启（无 token 无法调 Pages API）。应用如实给出 `ok=false` / `GitHub Actions build failed (failed (failure))`。
 - `scripts/verify.sh`：3e（prepare 被调用 + 管道 + workflow build_type）→ 新增 3f（transient poll 保持 pending、UI 截止时间、SSH-only 也轮询、Pages 未开说明）。
 - 计数：lib 见 verify 日志；live run.sh 见 REPORT。
-- 未执行：Pages 开启 + 部署 job 变绿（需要账号凭据：设备码批准或有效 PAT，或在仓库 Settings → Pages → Source 选 GitHub Actions 一次）。
+- 收尾（issue 31）：设备码获批后 Pages 由真实 token 开启，SSH 路径 run 52761927985、token 路径 run 52762502669 均 `build`+`deploy` 全步 success，站点 200；`configure-pages enablement` 实验失败已回滚（run 52760179394）。

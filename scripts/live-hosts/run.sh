@@ -14,8 +14,10 @@
 # run polling, and a real login-Keychain round trip (throwaway account name).
 # The device-flow authorization test is skipped here: it needs a registered GitHub OAuth
 # App and a human approving the code (run it separately, see tests/live_hosts.rs).
-# `real_ssh_push_publishes_a_site_on_github` is skipped too: it pushes a real commit to a
-# real repository on github.com (HUGOKIT_LIVE_SSH_REPO=owner/name, run it separately).
+# `real_ssh_push_publishes_a_site_on_github` and `real_token_publish_enables_pages_and_publishes`
+# are skipped too: they push real commits to a real repository on github.com and need one
+# (HUGOKIT_LIVE_SSH_REPO / HUGOKIT_LIVE_GITHUB_REPO=owner/name; the token test reads the
+# signed-in token from the login Keychain). Run them separately, see tests/live_hosts.rs.
 #
 # Also needs: ssh-keygen, openssl, curl, cargo. The test uses the app's own sftp/curl paths;
 # nothing in ~/.ssh is read or written (HUGOKIT_KNOWN_HOSTS points at a temp file).
@@ -81,4 +83,4 @@ HUGOKIT_LIVE_FTPS_DISK="$TMP/ftps-root" HUGOKIT_LIVE_FTPS_REMOTE=/www \
 HUGOKIT_LIVE_GIT_PORT="$GIT_PORT" HUGOKIT_LIVE_GIT_ROOT="$TMP/git-root" \
 HUGOKIT_LIVE_GIT_TOKEN="$GIT_TOKEN" HUGOKIT_LIVE_GIT_LOG="$TMP/git-auth.log" \
 CURL_CA_BUNDLE="$TMP/cert.pem" \
-cargo test --test live_hosts -- --ignored --nocapture --skip github_device_flow_authorizes_a_real_account --skip real_ssh_push_publishes_a_site_on_github "$@"
+cargo test --test live_hosts -- --ignored --nocapture --skip github_device_flow_authorizes_a_real_account --skip real_ssh_push_publishes_a_site_on_github --skip real_token_publish_enables_pages_and_publishes "$@"

@@ -18,4 +18,5 @@ Feature: F12
 - UI `startGithubSignIn`：`S.githubAuth = { ...device, deadline: Date.now() + (expires_in || 900) * 1000 }`；`scheduleGithubPoll` 每次 tick 先判 `Date.now() > device.deadline` → 清 `S.githubAuth`、toast `GitHub sign-in expired — start again for a new code`、`render()`。
 - 单测 `a_dropped_poll_keeps_the_device_code_pending_instead_of_ending_sign_in`：502 → pending；200 `authorization_pending` → pending 且两次请求都真实发出；连接被拒的端口 → pending，不抛错。原有 `terminal_poll_errors_say_what_happened` 仍断言 expired/denied/unknown 报错。
 - `verify.sh` 3f 守卫两处（`is_transient_poll_failure(&e) => return Ok(None)`、`GitHub sign-in expired`、deadline 计算式）。
-- 真实设备码联测在修正后重新发起（新 user code `174D-BA29`，`/tmp/hk-live/device2.log`），等待账号持有人在浏览器批准。
+- 真实设备码联测在修正后重新发起；用户批准 `174D-BA29` 后测试通过：`authorized as scratchzjnu`，token 写入登录钥匙串（had_token_before=false）。
+- 复验：lib 144 passed + 6 ignored；`verify.sh` ALL GREEN。
