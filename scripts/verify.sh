@@ -16,9 +16,9 @@ step "2/5 cargo test"
 (cd "$ROOT/src-tauri" && cargo test 2>&1 | grep -E "^test result|FAILED")
 check ${PIPESTATUS[0]:-0} "cargo test"
 
-step "3/5 frontend"
-(cd "$ROOT/ui" && npx tsc --noEmit && npm run build >/dev/null)
-check $? "tsc + vite build"
+step "3/5 frontend (typecheck + build + editor completion tests)"
+(cd "$ROOT/ui" && npx tsc --noEmit && npm run build >/dev/null && npm test 2>&1 | grep -E "^# (pass|fail)")
+check $? "tsc + vite build + node --test"
 
 step "4/5 release build"
 (cd "$ROOT/src-tauri" && cargo build --release 2>&1 | tail -1)

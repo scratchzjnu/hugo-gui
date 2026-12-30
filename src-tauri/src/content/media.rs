@@ -184,6 +184,53 @@ pub fn media_reference(rel: &str) -> String {
     }
 }
 
+/// One file imported from a Finder drag-and-drop.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportedMedia {
+    pub source: String,
+    /// Site-relative path of the (possibly HEIC→JPEG converted) file.
+    pub path: String,
+    /// Markdown to insert into the page that received the drop ("" for library drops).
+    pub reference: String,
+}
+
+fn reference_for(rel: &str, in_bundle: bool) -> String {
+    let name = Path::new(rel).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let ext = ext_of(Path::new(rel));
+    let target = if in_bundle {
+        name.clone()
+    } else {
+        format!("/{}", rel.strip_prefix("static/").unwrap_or(rel))
+    };
+    if IMAGE_EXTENSIONS.contains(&ext.as_str()) {
+        format!("![]({target})")
+    } else {
+        format!("[{name}]({target})")
+    }
+}
+
+/// Import files dropped from Finder. With `page_rel`, files go where that page's
+/// images belong (beside `index.md` for a leaf bundle, otherwise `static/media`) and
+/// `reference` is the Markdown to insert at the caret. Without it, files go to the
+/// media library (`static/media`). Directories and non-files are skipped.
+pub fn import_dropped(site_root: &Path, sources: &[PathBuf], page_rel: Option<&str>) -> Result<Vec<ImportedMedia>> {
+    let mut out = Vec::new();
+    let in_bundle = page_rel.map(|p| Path::new(p).file_stem().and_then(|s| s.to_str()) == Some("index")).unwrap_or(false);
+    for src in sources {
+        if !src.is_file() {
+            continue;
+        }
+        let dir = match page_rel {
+            Some(p) => image_drop_dir(p),
+            None => "static/media".to_string(),
+        };
+        let rel = add_media_file(site_root, src, &dir)?;
+        let reference = if page_rel.is_some() { reference_for(&rel, in_bundle) } else { String::new() };
+        out.push(ImportedMedia { source: src.to_string_lossy().to_string(), path: rel, reference });
+    }
+    Ok(out)
+}
+
 pub fn taxonomy_counts(site_root: &Path) -> BTreeMap<String, usize> {
     let mut counts = BTreeMap::new();
     if let Ok(pages) = crate::content::pages::scan_pages(site_root) {
@@ -197,6 +244,43 @@ pub fn taxonomy_counts(site_root: &Path) -> BTreeMap<String, usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropped_files_import_to_library_or_beside_the_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("site");
+        fs::create_dir_all(root.join("content/posts/hello")).unwrap();
+        fs::write(root.join("content/posts/hello/index.md"), "---\ntitle: Hello\n---\n").unwrap();
+        let a = dir.path().join("a.png");
+        let b = dir.path().join("b.pdf");
+        fs::write(&a, b"png").unwrap();
+        fs::write(&b, b"pdf").unwrap();
+
+        // Library drop: static/media, no markdown.
+        let both = [a.clone(), b.clone()];
+        let lib = import_dropped(&root, &both, None).unwrap();
+        assert_eq!(lib.len(), 2);
+        assert_eq!(lib[0].path, "static/media/a.png");
+        assert!(lib[0].reference.is_empty());
+        assert!(root.join("static/media/a.png").exists());
+
+        // Drop onto a leaf bundle page: file lands beside index.md, relative reference.
+        let bundle = import_dropped(&root, std::slice::from_ref(&a), Some("content/posts/hello/index.md")).unwrap();
+        assert_eq!(bundle[0].path, "content/posts/hello/a.png");
+        assert_eq!(bundle[0].reference, "![](a.png)");
+        assert!(root.join("content/posts/hello/a.png").exists());
+
+        // Drop onto a regular page: static/media + root-relative reference.
+        let regular = import_dropped(&root, std::slice::from_ref(&b), Some("content/posts/hello.md")).unwrap();
+        assert_eq!(regular[0].path, "static/media/b.pdf");
+        assert_eq!(regular[0].reference, "[b.pdf](/media/b.pdf)");
+
+        // Directories are ignored, and re-dropping an identical file does not duplicate.
+        let mixed = [dir.path().to_path_buf(), a.clone()];
+        let again = import_dropped(&root, &mixed, None).unwrap();
+        assert_eq!(again.len(), 1);
+        assert_eq!(again[0].path, "static/media/a.png");
+    }
 
     #[test]
     fn image_drop_dir_distinguishes_bundles() {

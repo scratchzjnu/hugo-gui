@@ -118,3 +118,11 @@ button { cursor: pointer; }
 .site-row .site-menu-btn { margin-left: auto; background: transparent; border: none; color: var(--muted); cursor: pointer; padding: 0 4px; font-size: 14px; line-height: 1; opacity: 0; }
 .site-row:hover .site-menu-btn, .site-row.active .site-menu-btn { opacity: 1; }
 .site-row .site-menu-btn:hover { color: var(--fg); }
+
+/* inline completion popup ([[ shortcodes, {{ templates) */
+.completion-popup { position: absolute; right: 16px; bottom: 44px; z-index: 40; min-width: 240px; max-width: 340px; max-height: 240px; overflow: auto; background: var(--panel, #1e1e1e); border: 1px solid var(--border, #3a3a3a); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.35); padding: 4px; }
+.completion-item { display: flex; justify-content: space-between; gap: 12px; padding: 5px 8px; border-radius: 5px; cursor: pointer; }
+.completion-item.active, .completion-item:hover { background: rgba(120,160,255,.22); }
+.completion-item .small { opacity: .65; }
+.editor { position: relative; }
+body.drag-over .workspace::after { content: "Drop files to import"; position: fixed; inset: 12px; display: flex; align-items: center; justify-content: center; font-size: 18px; border: 2px dashed var(--accent, #6c8cff); border-radius: 12px; background: rgba(108,140,255,.10); pointer-events: none; z-index: 60; }

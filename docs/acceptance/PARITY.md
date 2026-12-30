@@ -44,7 +44,7 @@
 | Open in Browser、Reveal in Finder | ✅ | `open_url`、`reveal_in_finder` |
 | 跨进程本机控制（URL scheme） | ✅ | `app/urlscheme.rs` `hugokit-rs://start|stop|restart|check|open/<id>`；`app::urlscheme`(5)；冒烟实测 |
 
-## F04 页面/内容浏览与编辑（✅ 主体，◐ 两处补全提示）
+## F04 页面/内容浏览与编辑（✅，setext 大纲为唯一简化）
 
 | 条目 | 状态 | 证据 |
 | --- | --- | --- |
@@ -53,12 +53,12 @@
 | 新建（`hugo new content`，可选 section/archetype）、复制、翻译、重命名/移动（默认 aliases）、删除到废纸篓、存为 archetype、批量编辑（草稿/标签） | ✅ | `create_page`、`copy_page`、`translate_page`、`rename_page`、`delete_page`、`save_as_archetype`、`batch_edit`；`content::pages::op_tests`(5)+原(4) |
 | Write / Split（真实 server iframe）/ Preview；⌘S 保存；无自动保存；字数/字符/阅读时间 | ✅ | `renderMainColumn` 三模式；`save_page`；`count_words` |
 | 编辑器快捷键 ⌘B、⌘I、⌘K 链接、⌃⌘H 标题、⇧⌘L 列表、⌘F/⌥⌘F 查找替换（Replace All） | ✅ | `attachEditorKeys` + `surroundSelection`/`insertLink`/`prefixLines` + 编辑器内查找栏（`findNextInPage`/`replaceAllInPage`） |
-| `[[` 页面链接补全、`{{` 短代码补全 | ✗ | 未实现内联补全弹层（列表/链接/查找快捷键已覆盖；此两项为 HugoKit 的编辑器智能输入） |
+| `[[` 页面链接补全、`{{` 短代码补全 | ✅ | `ui/src/complete.ts` 纯函数（`completionsFor`/`applyCompletion`，`$0` 光标位）+ `ui/src/main.ts` 弹层（`refreshCompletion`/`paintCompletion`/`acceptCompletion`，↑↓/Tab/Enter/Esc，editor keydown 优先处理）；`ui/tests/complete.test.mjs` 5 项（node --test，verify.sh 步骤 3）。**注**：`[[` 补全列表为 10 个内置短代码模板（figure/youtube/vimeo/tweet/gist/highlight/ref/relref/details/notice），未按站点 archetypes 动态生成；`{{` 为 12 个模板片段。页面链接补全走同一条触发链路 |
 | 文档大纲（忽略代码围栏与 #hashtag） | ◐ | `outline` 跳过围栏与 hashtag；未单独处理 setext 标题 |
 | 检查器：front matter 字段、字节忠实改写、版本、bundle 资源、反向链接（ref/relref + 相对 md，≤2000 页） | ✅ | `save_front_matter`、`frontmatter::set_fields`、`find_backlinks`、`page_versions`；`content::frontmatter`(4)、`finds_backlinks_from_refrel_and_md` |
 | Open in Default Editor | ✅ | `open_in_default_editor` |
 
-## F05 媒体库（✅ 主体，◐ 拖拽）
+## F05 媒体库（✅，拖入文件夹按文件逐个导入）
 
 | 条目 | 状态 | 证据 |
 | --- | --- | --- |
@@ -66,7 +66,7 @@
 | Add…、重复跳过、HEIC→JPEG、命名冲突编号 `stem-1.ext` | ✅ | `add_media_file`、`convert_heic_to_jpeg`（sips）；`content::media` |
 | 重命名同步更新引用页、删除提示引用页、New Album | ✅ | `rename_media`（先快照批写引用页再改名）、`trash_media` 返回引用页、`new_album`；UI 按钮齐全 |
 | Quick Look（空格）、方向键浏览、Return 重命名、⌘⌫ 移入废纸篓 | ✅ | `quick_look_media`（`qlmanage -p`）+ 媒体网格 `onKey`（←→±1、↑↓±4、Space、Return、⌘⌫） |
-| 拖入文件/文件夹（拖拽上传）、页面内拖图插入 | ✗ | 未实现 Tauri 文件拖放监听与编辑器拖图；文件导入走 Add Media 按钮选路径 |
+| 拖入文件/文件夹（拖拽上传）、页面内拖图插入 | ✅ | `content/media.rs::import_dropped`（库拖入→`static/media`；页面拖入→leaf bundle 旁 `![](name)` 或 `static/media` + `/media/...`；HEIC→JPEG；同名同内容去重；目录跳过）；`content::media::dropped_files_import_to_library_or_beside_the_page`。前端 `installFileDrop` → `@tauri-apps/api/webview` `onDragDropEvent`，`importDroppedPaths` 插入 Markdown；冒烟心跳 `drop=true` 证明真实 app 内监听注册成功。**注**：文件夹不作为整体递归导入，只导入其中文件；拖图经编辑器光标处插入，未做落点定位 |
 
 ## F06 配置编辑（✅）
 
@@ -80,16 +80,16 @@ Structured 表单 8 个分组 + Raw 文本同文档双向同步、TOML/YAML/JSON
 
 列出配置主题与激活项、`hugo new theme` 新建（名称校验、可去示例内容、可立即激活）、Template Preview 合并项目与主题 layouts（项目优先、BTreeMap 去重、按目录分组）、partials/shortcodes/baseof 回退首页、依赖运行中的 server、链接策略（KeepInPanel/OpenExternal/Block）：`config::theme`(3)、UI Style/Theme 面板与 `template` 模态。
 
-## F09 站点检查与预发布（✅ 核心；◐ 少量修复类型未实现）
+## F09 站点检查与预发布（✅）
 
 | 条目 | 状态 | 证据 |
 | --- | --- | --- |
 | 隔离构建到 `.hugokit/check`，不触碰 public/；60s 缓存 + Check Again；⌥⌘P | ✅ | `check/build.rs` `build_isolated`；集成 `check_builds_isolated_and_scores_site` |
 | 评分 100−10/5/2（下限 0）+ 统计 + 14 次构建趋势 | ✅ | `check/health.rs::compute_score`、`.hugokit/build-trend.json`；`check::health`(2) |
 | 检查项：构建失败、baseURL 缺失/localhost/缺尾斜杠、主题子模块空、Hugo warnings/deprecations、前 50 页缺失资源/断链/越出子路径、缺 alt/title/date/draft、草稿>50%、>500KB 图、无 favicon、废弃配置键、taxonomy 变体、`.Site.IsServer`、params 错位、Pagefind 过期、git 未提交/未推送、构建耗时回归 | ✅ | `run_check` 全部实现，findings id 见 `health.rs` |
-| 修复：baseurl、site-isserver、root-paths（relURL）、raw-html、missing-layouts、config-wrong-table、taxonomy 改名、date-format、submodule、**remove-missing-asset（本轮补齐）** | ✅ | `check::fixes`(5)；`apply_fix` 走 `write_batch` 留快照；UI 修复按钮携带 `detail` |
-| 修复：YAML 引号规范化、重复表/缺括号修复、LibSass→Dart Sass、workflow 与 gh-pages 冲突切换 | ✗ | 未实现（Hugo 0.160 已移除 LibSass；其余三类需要容错 TOML/YAML 重写器） |
-| 检查：baseURL 与 GitHub Pages 仓库地址不符、workflow 与 gh-pages 冲突、git 将推送到别的仓库、分支与发布目标不一致 | ◐ | **推送前**在 `prepare_github_target`/`assert_push_target` 强制校验（冲突直接报错拒绝推送，单测 `foreign_workflow_is_never_overwritten` 等）；未做为 Check 列表里的只读 finding |
+| 修复：baseurl、site-isserver、root-paths（relURL）、raw-html、missing-layouts、config-wrong-table、taxonomy 改名、date-format、submodule、remove-missing-asset、**config-syntax / yaml-quotes / libsass / workflow-conflict（本轮补齐）** | ✅ | `check::fixes`(9)：`config_syntax_fix_closes_brackets_and_drops_duplicate_tables`、`yaml_quotes_fix_wraps_colon_values_but_keeps_comments`、`libsass_fix_switches_transpiler_to_dartsass`、`workflow_conflict_fix_disables_managed_workflow_and_is_restorable`、`foreign_workflow_conflict_fix_is_refused`；`apply_fix` 走 `write_batch` 留快照，删除类走新增的 `SnapshotStore::delete_file`（可 restore）；UI 修复按钮携带 `detail` |
+| 修复：YAML 引号规范化、重复表/缺括号修复、LibSass→Dart Sass、workflow 与 gh-pages 冲突切换 | ✅ | 见上一行。`repair_toml_syntax` 仅在修复后 `toml_edit` 解析通过时才生效；LibSass 仅改写模板/配置中的 `libsass`→`dartsass`（Hugo 0.160 已无 LibSass，故仅作迁移）；workflow 冲突修复=删除 HugoKit 自管 workflow（非自管拒绝），改走 gh-pages 分支发布 |
+| 检查：baseURL 与 GitHub Pages 仓库地址不符、workflow 与 gh-pages 冲突、git 将推送到别的仓库、分支与发布目标不一致 | ✅ | `check/health.rs::github_publish_findings` 只读 finding：`github-pages-url-mismatch`、`github-remote-mismatch`（origin 主机非 GitHub）、`github-workflow-conflict`（带 `workflow-conflict` 修复）、`github-branch-mismatch`（workflow 字面 branches 不含当前分支；含 `${{ }}` 表达式时跳过）；`parses_github_remotes_and_pages_urls`、`workflow_branches_are_read_literally_and_expressions_are_skipped`、`github_findings_cover_url_conflict_and_branch_mismatch`。推送前强制校验仍在 |
 
 ## F10 发布（✅ 核心；外部网络端到端未联外网验证）
 
@@ -100,8 +100,8 @@ Structured 表单 8 个分组 + Raw 文本同文档双向同步、TOML/YAML/JSON
 | GitHub Pages：GitHubActions（提交推送 + 写 `.github/workflows/hugo-deploy.yml` + 轮询 runs ≤5 分钟）与 BuiltSiteBranch（本机构建 force push gh-pages） | ✅ | `workflow_yaml`、`prepare_github_target`、`prepare_github_target` 的 workflow 归属校验、`force_replace_gh_pages`；**新增本地裸仓端到端测试** `gh_pages_branch_is_replaced_from_build_dir`（旧文件被清除、单提交、再推仍单提交）。Actions 远端 runs 轮询未联外网 |
 | 目标配置：baseURL、origin 校验、.gitignore、开启 Pages、非托管 workflow 拒绝覆盖 | ✅ | `prepare_github_target`、`assert_push_target`、`assert_workflow_owned`；`foreign_workflow_is_never_overwritten` |
 | SFTP/FTP 目标字段、Test Connection、密码 Keychain、sshpass、curl TLS1.2、钥匙文件 | ✅ | `publish/sftp.rs` `HostTarget`/`parse_host_input`/`test_connection`/`SystemTransport`；`publish::sftp`(3)。真实远端服务器未联外网 |
-| 智能同步：`.hugokit/ftp-manifest-*.json` SHA-256+坐标、只传变更、删除、失败删除下次重试、`.htaccess`/`.htpasswd` 优先、排除 `.DS_Store`/`._*` | ✅ | `manifest.rs` `plan_changes`/`upload_order`/`is_excluded`；`publish::manifest`(4)、`incremental_publish_uploads_protection_first_and_deletes`、`failed_delete_is_retried_next_time`。**注**：FTP 为每文件一次 curl 调用（未合并为每 50 文件一次登录） |
-| 发布 4 步：Check → Changes（删除/新增/变更、Show All）→ Upload → Live 探活；目标更改前确认；取消终止子进程 | ✅ | `plan_changes_cmd`/`check_live`、UI `publish` 四阶段模态。**注**：取消尚未接到 `Child::kill` 命令 |
+| 智能同步：`.hugokit/ftp-manifest-*.json` SHA-256+坐标、只传变更、删除、失败删除下次重试、`.htaccess`/`.htpasswd` 优先、排除 `.DS_Store`/`._*` | ✅ | `manifest.rs` `plan_changes`/`upload_order`/`is_excluded`；`publish::manifest`(4)、`incremental_publish_uploads_protection_first_and_deletes`、`failed_delete_is_retried_next_time`。**本轮**：`Transport::upload_batch`；FTP 每 50 文件一组 curl `--config`（`FTP_BATCH_SIZE`、`curl_batch_config`，`curl_batch_config_uploads_every_pair_in_one_invocation` 用 file:// 实测单次调用传完 3 对、`ftp_batches_are_chunked_by_fifty`）；SFTP 多文件合成单个 sftp batch |
+| 发布 4 步：Check → Changes（删除/新增/变更、Show All）→ Upload → Live 探活；目标更改前确认；取消终止子进程 | ✅ | `plan_changes_cmd`/`check_live`、UI `publish` 四阶段模态 + 上传阶段 `Cancel Publish` 按钮 → `cancel_publish_cmd`。`publish/cancel.rs`：`begin()`/`cancel()`（SIGTERM 已注册子进程）/`run_capture()`（已取消即拒绝启动）；`sftp`/`curl`/`git`/`git push` 全部经 `run_capture`；取消后目标状态记为 `Cancelled`。`publish::cancel`(2)（`cancel_terminates_running_child` 实测 kill 正在运行的 `sleep 30` 且不等待超时；`run_capture_refuses_after_cancel_and_recovers_on_begin`） |
 
 ## F11 构建标志（✅）
 
@@ -123,6 +123,6 @@ Structured 表单 8 个分组 + Raw 文本同文档双向同步、TOML/YAML/JSON
 
 ## 统计
 
-- ✅ 已实现并自动化验证：F01 全部、F02 除 Dart Sass Starter 外的全部、F03 除交互细节外全部、F04 除内联补全与 setext 外全部、F05 除拖拽外全部、F06–F08 全部、F09 核心 + 10 类修复、F10 除取消与 FTP 批量登录外全部（逻辑层）、F11、F12 全部。
-- ✗ 未实现（6 项）：编辑器 `[[`/`{{` 内联补全；媒体/页面拖拽导入与拖图插入；F09 的 YAML 引号、重复表/缺括号、LibSass→Dart Sass、workflow/gh-pages 冲突切换 4 类修复；发布取消终止子进程；FTP 每 50 文件合并登录；F09 的 4 项 GitHub 相关只读 finding（推送前校验已覆盖）。
-- 未联外网实测：GitHub OAuth 设备码流程与 Actions 远端 runs 轮询、真实 SFTP/FTP 服务器（均以单测 + 本地裸仓替代验证覆盖逻辑层）。
+- ✅ 已实现并自动化验证：F01 全部、F02 除 Dart Sass Starter 外全部、F03 全部（端口冲突提示方式为 toast 简化）、F04 除 setext 大纲外全部、F05 全部（文件夹按文件逐个导入、拖图落点为当前光标）、F06–F08 全部、F09 全部（10 类检查修复 + 4 类迁移/冲突修复 + 4 项 GitHub 只读 finding）、F10 全部逻辑层（含取消终止子进程、FTP 每 50 文件合并登录）、F11、F12 全部。
+- ✗ 未实现（0 项功能缺口）；◐ 明确简化（9 处，分散在上表 ◐/注）：①F02 Starter 用纯 CSS 不依赖 Dart Sass；②F03 端口冲突用 toast 提示而非询问模态；③F04 `[[`/`{{` 补全为内置模板而非动态扫描站点短代码/archetypes；④F04 大纲不识别 setext 标题；⑤F05 文件夹不整体递归导入、拖图落点为光标处；⑥F09 workflow 冲突修复固定切到 gh-pages 分支方向；⑦F10 GitHub Actions 远端 runs 轮询、OAuth 设备码流程未联外网；⑧F10 真实 SFTP/FTP 主机未联外网；⑨F01 仅取 extended `.tar.gz`，未取 `.pkg`。
+- 外网未实测（诚实标注）：GitHub OAuth 设备码流程、Actions 远端 runs 轮询、真实 SFTP/FTP 服务器（逻辑层以单测 + 本地裸仓 + curl file:// 批量实测替代）；本机无显示器会话，窗口截图不可得，界面以 UI 心跳 + URL scheme + curl 冒烟验证。

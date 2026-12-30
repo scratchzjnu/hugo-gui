@@ -1,3 +1,4 @@
+pub mod cancel;
 pub mod github;
 pub mod manifest;
 pub mod sftp;

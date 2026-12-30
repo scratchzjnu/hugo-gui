@@ -276,6 +276,40 @@ impl SnapshotStore {
         Ok(op)
     }
 
+    /// Delete a single file as a snapshotted operation. The previous bytes are backed
+    /// up first; if the backup fails, nothing is removed. `restore` brings the file back.
+    pub fn delete_file(&self, site_root: &Path, rel: &Path, label: &str) -> Result<Operation> {
+        let dest = safe_join(site_root, rel)?;
+        if !dest.exists() {
+            return Ok(Operation { id: String::new(), label: label.to_string(), created_at: Utc::now(), changes: vec![] });
+        }
+        let old = fs::read(&dest)?;
+        let op_id = format!("{}-{:06}", Utc::now().timestamp_micros(), rand_suffix());
+        let op_dir = self.operations_dir(site_root).join(&op_id);
+        if self.settings.enabled {
+            fs::create_dir_all(&op_dir)?;
+            fs::write(op_dir.join("before-0.bin"), &old)?;
+            if fs::read(op_dir.join("before-0.bin"))? != old {
+                return Err(AppError::Snapshot("delete backup verification failed".into()));
+            }
+        }
+        fs::remove_file(&dest)?;
+        let text = std::str::from_utf8(&old).ok();
+        let change = FileChange {
+            path: rel.to_string_lossy().to_string(),
+            before: Some("before-0.bin".into()),
+            after_len: 0,
+            diff: text.map(|t| unified_diff(t, "", &rel.to_string_lossy())).unwrap_or_default(),
+            binary: text.is_none(),
+        };
+        let op = Operation { id: op_id, label: label.to_string(), created_at: Utc::now(), changes: vec![change] };
+        if self.settings.enabled {
+            fs::write(op_dir.join("meta.json"), serde_json::to_vec_pretty(&op)?)?;
+            self.prune(site_root)?;
+        }
+        Ok(op)
+    }
+
     fn backup_bytes(&self, site_root: &Path, op: &Operation, change: &FileChange) -> Result<Option<Vec<u8>>> {
         match &change.before {
             None => Ok(None),
@@ -399,6 +433,24 @@ mod tests {
         assert_eq!(fs::read(site.join(b)).unwrap(), b"B1\n");
         let ops = store.list_operations(&site).unwrap();
         assert!(ops.iter().any(|o| o.label.starts_with("Restore")));
+    }
+
+    #[test]
+    fn delete_file_is_reversible() {
+        let dir = tempfile::tempdir().unwrap();
+        let site = dir.path().join("site");
+        fs::create_dir_all(site.join(".github/workflows")).unwrap();
+        fs::write(site.join(".github/workflows/hugo-deploy.yml"), "name: Deploy\n").unwrap();
+        let store = SnapshotStore::default();
+        let op = store.delete_file(&site, Path::new(".github/workflows/hugo-deploy.yml"), "delete workflow").unwrap();
+        assert!(!site.join(".github/workflows/hugo-deploy.yml").exists());
+        assert_eq!(op.changes.len(), 1);
+        assert!(op.changes[0].diff.contains("-name: Deploy"));
+        store.restore(&site, &op.id).unwrap();
+        assert_eq!(fs::read_to_string(site.join(".github/workflows/hugo-deploy.yml")).unwrap(), "name: Deploy\n");
+        // Deleting a missing file is a no-op, not an error.
+        let again = store.delete_file(&site, Path::new("nope.txt"), "noop").unwrap();
+        assert!(again.changes.is_empty());
     }
 
     #[test]

@@ -54,7 +54,19 @@ pub trait Transport {
     fn ensure_dir(&self, remote_dir: &str) -> Result<()>;
     fn upload(&self, local: &Path, remote_path: &str) -> Result<()>;
     fn delete(&self, remote_path: &str) -> Result<()>;
+    /// Upload several files. Transports that pay a login per call override this to
+    /// batch (FTP: one curl login per 50 files; SFTP: one sftp batch per run).
+    fn upload_batch(&self, files: &[(PathBuf, String)]) -> Result<()> {
+        for (local, remote) in files {
+            self.upload(local, remote)?;
+        }
+        Ok(())
+    }
 }
+
+/// How many files a single FTP curl invocation carries (HugoKit merges logins in
+/// groups of 50).
+pub const FTP_BATCH_SIZE: usize = 50;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct HostPublishSummary {
@@ -97,16 +109,25 @@ pub fn publish_with_transport(
     let ordered = upload_order(&paths);
     to_upload.sort_by_key(|c| ordered.iter().position(|p| p == &c.path).unwrap_or(usize::MAX));
     let mut ensured_dirs: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    // Batch uploads: mkdir every needed directory first, then hand the whole ordered
+    // list to the transport, which merges logins (50 per FTP login, one SFTP batch).
+    let mut pending: Vec<(PathBuf, String, String)> = Vec::new();
     for change in to_upload {
         let remote = remote_join(&target.remote_path, &change.path);
         let dir = parent_dir(&remote);
         if ensured_dirs.insert(dir.clone()) {
             transport.ensure_dir(&dir)?;
         }
-        transport.upload(&build_dir.join(&change.path), &remote)?;
-        uploaded += 1;
-        if let Some((hash, _)) = files.get(&change.path) {
-            manifest.files.insert(change.path.clone(), hash.clone());
+        pending.push((build_dir.join(&change.path), remote, change.path.clone()));
+    }
+    if !pending.is_empty() {
+        let batch: Vec<(PathBuf, String)> = pending.iter().map(|(l, r, _)| (l.clone(), r.clone())).collect();
+        transport.upload_batch(&batch)?;
+        uploaded += batch.len();
+        for (_, _, rel) in &pending {
+            if let Some((hash, _)) = files.get(rel) {
+                manifest.files.insert(rel.clone(), hash.clone());
+            }
         }
     }
 
@@ -190,6 +211,47 @@ impl Transport for SystemTransport {
         }
     }
 
+    fn upload_batch(&self, files: &[(PathBuf, String)]) -> Result<()> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        match self.target.protocol {
+            Protocol::Sftp => {
+                if files.len() == 1 {
+                    return self.upload(&files[0].0, &files[0].1);
+                }
+                let mut batch = String::new();
+                for (local, remote) in files {
+                    batch.push_str(&format!("put {} {}\n", shell_safe(&local.to_string_lossy()), shell_safe(remote)));
+                }
+                self.run_sftp_batch(&batch)
+            }
+            Protocol::Ftp => {
+                if files.len() == 1 {
+                    return self.upload(&files[0].0, &files[0].1);
+                }
+                let common: Vec<String> = [
+                    "silent".to_string(),
+                    "show-error".to_string(),
+                    "ssl-reqd".to_string(),
+                    "tlsv1.2".to_string(),
+                    "ftp-create-dirs".to_string(),
+                    format!("user = \"{}\"", curl_config_escape(&format!("{}:{}", self.target.user, self.password.clone().unwrap_or_default()))),
+                ]
+                .to_vec();
+                for chunk in files.chunks(FTP_BATCH_SIZE) {
+                    let entries: Vec<(String, String)> = chunk
+                        .iter()
+                        .map(|(local, remote)| (local.to_string_lossy().to_string(), self.ftp_url(remote)))
+                        .collect();
+                    let cfg = curl_batch_config(&common, &entries);
+                    self.run_curl_config(&cfg)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
     fn delete(&self, remote_path: &str) -> Result<()> {
         match self.target.protocol {
             Protocol::Sftp => {
@@ -198,12 +260,38 @@ impl Transport for SystemTransport {
             }
             Protocol::Ftp => {
                 let url = self.ftp_url(remote_path);
-                let out = Command::new("/usr/bin/curl")
-                    .args(["--silent", "--show-error", "--ssl-reqd", "--tlsv1.2", "-Q", &format!("DELE {remote_path}"), "-u", &format!("{}:{}", self.target.user, self.password.clone().unwrap_or_default()), &url, "--head"])
-                    .output()?;
-                if out.status.success() { Ok(()) } else { Err(AppError::Network(String::from_utf8_lossy(&out.stderr).to_string())) }
+                let mut cmd = Command::new("/usr/bin/curl");
+                cmd.args(["--silent", "--show-error", "--ssl-reqd", "--tlsv1.2", "-Q", &format!("DELE {remote_path}"), "-u", &format!("{}:{}", self.target.user, self.password.clone().unwrap_or_default()), &url, "--head"]);
+                let out = crate::publish::cancel::run_capture(&mut cmd).map_err(map_cancel_io)?;
+                if out.status.success() { Ok(()) } else if crate::publish::cancel::is_cancelled() { Err(AppError::Invalid("Publish cancelled".into())) } else { Err(AppError::Network(String::from_utf8_lossy(&out.stderr).to_string())) }
             }
         }
+    }
+}
+
+fn curl_config_escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// Build a curl `--config` file: common options once, then one `upload-file` / `url`
+/// pair per file. curl performs every pair in a single invocation (one login).
+pub fn curl_batch_config(common: &[String], entries: &[(String, String)]) -> String {
+    let mut out = String::new();
+    for c in common {
+        out.push_str(c);
+        out.push('\n');
+    }
+    for (local, url) in entries {
+        out.push_str(&format!("upload-file = \"{}\"\nurl = \"{}\"\n", curl_config_escape(local), curl_config_escape(url)));
+    }
+    out
+}
+
+fn map_cancel_io(e: std::io::Error) -> AppError {
+    if e.kind() == std::io::ErrorKind::Interrupted {
+        AppError::Invalid("Publish cancelled".into())
+    } else {
+        AppError::Io(e)
     }
 }
 
@@ -224,8 +312,11 @@ impl SystemTransport {
         if let Some(pw) = &self.password {
             cmd.env("SSHPASS", pw);
         }
-        let out = cmd.output()?;
+        let out = crate::publish::cancel::run_capture(&mut cmd).map_err(map_cancel_io)?;
         if !out.status.success() {
+            if crate::publish::cancel::is_cancelled() {
+                return Err(AppError::Invalid("Publish cancelled".into()));
+            }
             return Err(AppError::Command {
                 cmd: "sftp".into(),
                 message: format!("SFTP login failed or command failed for {}@{}: {}", self.target.user, self.target.host, String::from_utf8_lossy(&out.stderr).trim()),
@@ -238,6 +329,22 @@ impl SystemTransport {
         format!("ftp://{}:{}{}", self.target.host, self.target.port, remote_path)
     }
 
+    fn run_curl_config(&self, cfg: &str) -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("curl.cfg");
+        fs::write(&path, cfg)?;
+        let mut cmd = Command::new("/usr/bin/curl");
+        cmd.args(["--config", path.to_str().unwrap_or("")]);
+        let out = crate::publish::cancel::run_capture(&mut cmd).map_err(map_cancel_io)?;
+        if !out.status.success() {
+            if crate::publish::cancel::is_cancelled() {
+                return Err(AppError::Invalid("Publish cancelled".into()));
+            }
+            return Err(AppError::Command { cmd: "curl ftp".into(), message: format!("FTP login failed for {}@{}: {}", self.target.user, self.target.host, String::from_utf8_lossy(&out.stderr).trim()) });
+        }
+        Ok(())
+    }
+
     fn ftp_curl(&self, extra: &[(&str, &str)], remote_path: &str, create_dirs: bool) -> Result<()> {
         let url = self.ftp_url(remote_path);
         let mut cmd = Command::new("/usr/bin/curl");
@@ -246,8 +353,11 @@ impl SystemTransport {
         cmd.args(["-u", &format!("{}:{}", self.target.user, self.password.clone().unwrap_or_default())]);
         for (k, v) in extra { cmd.args([k, v]); }
         cmd.arg(&url);
-        let out = cmd.output()?;
+        let out = crate::publish::cancel::run_capture(&mut cmd).map_err(map_cancel_io)?;
         if !out.status.success() {
+            if crate::publish::cancel::is_cancelled() {
+                return Err(AppError::Invalid("Publish cancelled".into()));
+            }
             return Err(AppError::Command { cmd: "curl ftp".into(), message: format!("FTP login failed for {}@{}: {}", self.target.user, self.target.host, String::from_utf8_lossy(&out.stderr).trim()) });
         }
         Ok(())
@@ -345,6 +455,48 @@ mod tests {
         let mock2 = MockTransport { ops: RefCell::new(Vec::new()), fail_delete: false };
         let summary2 = publish_with_transport(&mock2, &mut manifest, &t, &build).unwrap();
         assert_eq!(summary2.uploaded, 0);
+    }
+
+    #[test]
+    fn curl_batch_config_uploads_every_pair_in_one_invocation() {
+        // curl accepts repeated `upload-file` / `url` pairs in a --config file and
+        // performs them in a single invocation (one login). Verify with file:// URLs.
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        let dst = dir.path().join("dst");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&dst).unwrap();
+        let mut entries = Vec::new();
+        for i in 0..3 {
+            let s = src.join(format!("f{i}.txt"));
+            fs::write(&s, format!("content-{i}")).unwrap();
+            entries.push((s.to_string_lossy().to_string(), format!("file://{}/out{i}.txt", dst.display())));
+        }
+        let common = vec!["silent".to_string(), "show-error".to_string(), "create-dirs".to_string()];
+        let cfg = curl_batch_config(&common, &entries);
+        assert_eq!(cfg.matches("upload-file = ").count(), 3);
+        assert_eq!(cfg.matches("url = ").count(), 3);
+        let cfg_path = dir.path().join("c.cfg");
+        fs::write(&cfg_path, &cfg).unwrap();
+        let out = Command::new("/usr/bin/curl").args(["--config", cfg_path.to_str().unwrap()]).output().unwrap();
+        assert!(out.status.success(), "curl failed: {}", String::from_utf8_lossy(&out.stderr));
+        for i in 0..3 {
+            assert_eq!(fs::read_to_string(dst.join(format!("out{i}.txt"))).unwrap(), format!("content-{i}"));
+        }
+        // Order is preserved: pairs appear in the given sequence.
+        assert!(cfg.find("f0.txt").unwrap() < cfg.find("f1.txt").unwrap());
+        // Quotes and backslashes are escaped inside config values.
+        let esc = curl_batch_config(&[], &[("/tmp/a\"b".into(), "ftp://h/x".into())]);
+        assert!(esc.contains("upload-file = \"/tmp/a\\\"b\""), "{esc}");
+    }
+
+    #[test]
+    fn ftp_batches_are_chunked_by_fifty() {
+        let chunks = |n: usize| (0..n).collect::<Vec<_>>().chunks(FTP_BATCH_SIZE).count();
+        assert_eq!(chunks(120), 3);
+        assert_eq!(chunks(50), 1);
+        assert_eq!(chunks(51), 2);
+        assert_eq!(FTP_BATCH_SIZE, 50);
     }
 
     #[test]

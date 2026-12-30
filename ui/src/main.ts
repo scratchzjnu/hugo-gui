@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { completionsFor, applyCompletion, type CompletionContext } from "./complete";
 import "./styles.css";
 
 // ---------- types ----------
@@ -53,6 +55,9 @@ const S = {
   replaceQuery: "",
   checked: new Set<string>(),
   sortMode: "date" as "date" | "title" | "custom",
+  completion: null as CompletionContext | null,
+  completionIndex: 0,
+  dropReady: false,
 };
 
 const $ = (sel: string) => document.querySelector(sel) as HTMLElement | null;
@@ -90,7 +95,8 @@ async function boot() {
   setInterval(() => { call("poll_server_notifications").then((ids: any) => { if (Array.isArray(ids) && ids.length) { for (const id of ids) { delete S.server[id]; } refreshServerStates(); } }).catch(() => null); }, 3000);
   setInterval(refreshLogsIfOpen, 1500);
   window.addEventListener("keydown", onKey);
-  call("ui_heartbeat", { info: `boot-ok sites=${S.sites.length} pages=${S.pages.length} targets=${S.targets.length} crash=${S.crashReport ? "shown" : "none"} dom=${document.querySelector("#app")?.innerHTML.length ?? 0} selected=${S.siteId ?? "none"}` }).catch(() => null);
+  await installFileDrop();
+  call("ui_heartbeat", { info: `boot-ok sites=${S.sites.length} pages=${S.pages.length} targets=${S.targets.length} crash=${S.crashReport ? "shown" : "none"} drop=${S.dropReady} dom=${document.querySelector("#app")?.innerHTML.length ?? 0} selected=${S.siteId ?? "none"}` }).catch(() => null);
 }
 
 async function refreshHugo() { S.hugo = await call("hugo_detect"); }
@@ -749,7 +755,7 @@ function renderModal(): string {
         <button class="btn primary" id="confirm-publish" data-target="${esc(lp.targetId)}">Publish ${changes.length} file(s)</button>
         <button class="btn" data-close-modal="1">Cancel</button></div></div>`;
     }
-    if (lp.stage === "uploading") return `<div class="modal-backdrop"><div class="modal"><h3>Publishing…</h3><div class="small">Uploading to ${esc(t?.name ?? lp.targetId)}</div></div></div>`;
+    if (lp.stage === "uploading") return `<div class="modal-backdrop"><div class="modal"><h3>Publishing…</h3><div class="small">Uploading to ${esc(t?.name ?? lp.targetId)}</div><div class="hr"></div><button class="btn" id="cancel-publish">Cancel Publish</button></div></div>`;
     return `<div class="modal-backdrop" data-close-modal="1"><div class="modal"><h3>Publish result</h3>
       <pre class="diff">${esc(JSON.stringify(lp.res ?? {}, null, 2))}</pre><button class="btn" data-close-modal="1">Close</button></div></div>`;
   }
@@ -911,6 +917,7 @@ function bind() {
   on("#dismiss-crash", "click", async () => { S.crashReport = null; await call("clear_crash_report_cmd").catch(() => null); closeModal(); });
   on("#open-notif-settings", "click", () => call("open_notification_settings_cmd").catch(() => null));
   on("#publish-all", "click", () => doPublishAll(new Set(S.targets.filter((x) => !x.paused).map((x) => x.id))));
+  on("#cancel-publish", "click", async () => { await call("cancel_publish_cmd"); toast("Cancelling publish…"); });
   on("#publish-retry", "click", (e) => { const ids = new Set((e.currentTarget as HTMLElement).dataset.failed!.split(",")); doPublishAll(ids, true); });
   on("[data-fix]", "click", async (e) => {
     const fixId = (e.currentTarget as HTMLElement).dataset.fix!;
@@ -1065,8 +1072,18 @@ function prefixLines(ta: HTMLTextAreaElement, prefix: string) {
 function attachEditorKeys() {
   const ta = $("#page-editor") as HTMLTextAreaElement | null;
   if (!ta) return;
-  ta.addEventListener("input", () => { S.pageText = ta.value; S.pageDirty = true; });
+  ta.addEventListener("input", () => { S.pageText = ta.value; S.pageDirty = true; refreshCompletion(ta); });
+  ta.addEventListener("click", () => refreshCompletion(ta));
+  ta.addEventListener("blur", () => { S.completion = null; paintCompletion(); });
   ta.addEventListener("keydown", (e) => {
+    // Inline completion popup ([[ shortcodes, {{ template snippets) takes priority.
+    if (S.completion && S.completion.items.length) {
+      const n = S.completion.items.length;
+      if (e.key === "ArrowDown") { e.preventDefault(); S.completionIndex = (S.completionIndex + 1) % n; paintCompletion(); return; }
+      if (e.key === "ArrowUp") { e.preventDefault(); S.completionIndex = (S.completionIndex + n - 1) % n; paintCompletion(); return; }
+      if (e.key === "Tab" || (e.key === "Enter" && !e.metaKey)) { e.preventDefault(); acceptCompletion(ta, S.completionIndex); return; }
+      if (e.key === "Escape") { e.preventDefault(); S.completion = null; paintCompletion(); return; }
+    }
     const meta = e.metaKey;
     const k = e.key.toLowerCase();
     if (meta && !e.altKey && !e.shiftKey && k === "b") { e.preventDefault(); surroundSelection(ta, "**", "**", "bold text"); }
@@ -1077,6 +1094,80 @@ function attachEditorKeys() {
     else if (meta && !e.altKey && k === "f") { e.preventDefault(); S.showFind = true; render(); ($("#find-input") as HTMLInputElement)?.focus(); }
     else if (meta && e.altKey && k === "f") { e.preventDefault(); S.showFind = true; render(); ($("#replace-input") as HTMLInputElement)?.focus(); }
   });
+}
+
+function paintCompletion() {
+  const ta = $("#page-editor") as HTMLTextAreaElement | null;
+  const editor = ta?.closest(".editor");
+  let el = document.getElementById("completion-popup");
+  if (!ta || !editor || !S.completion || !S.completion.items.length) { el?.remove(); return; }
+  if (!el) { el = document.createElement("div"); el.id = "completion-popup"; el.className = "completion-popup"; editor.appendChild(el); }
+  el.innerHTML = S.completion.items
+    .map((it, i) => `<div class="completion-item ${i === S.completionIndex ? "active" : ""}" data-completion-index="${i}"><b>${esc(it.label)}</b><span class="small">${esc(it.hint ?? "")}</span></div>`)
+    .join("");
+  el.querySelectorAll("[data-completion-index]").forEach((node) => {
+    node.addEventListener("mousedown", (ev) => { ev.preventDefault(); acceptCompletion(ta, Number((node as HTMLElement).dataset.completionIndex)); });
+  });
+}
+function refreshCompletion(ta: HTMLTextAreaElement) {
+  S.completion = completionsFor(ta.value.slice(0, ta.selectionStart));
+  S.completionIndex = 0;
+  paintCompletion();
+}
+function acceptCompletion(ta: HTMLTextAreaElement, index: number) {
+  const ctx = S.completion;
+  const item = ctx?.items[index];
+  if (!ctx || !item) return;
+  const res = applyCompletion(ta.value, ta.selectionStart, ctx, item);
+  ta.value = res.text;
+  ta.setSelectionRange(res.caret, res.caret);
+  S.pageText = ta.value; S.pageDirty = true;
+  S.completion = null;
+  paintCompletion();
+}
+
+async function importDroppedPaths(paths: string[]) {
+  if (!S.siteId || !paths.length || S.modal) return;
+  if (S.tab === "media") {
+    const imported: any[] = await call("import_media_cmd", { siteId: S.siteId, paths, pagePath: null });
+    await loadMedia();
+    render();
+    toast(`Imported ${imported.length} file(s)`);
+    return;
+  }
+  if (S.tab === "pages" && S.selected) {
+    const imported: any[] = await call("import_media_cmd", { siteId: S.siteId, paths, pagePath: S.selected.path });
+    const ta = $("#page-editor") as HTMLTextAreaElement | null;
+    const insertion = imported.map((m) => m.reference).filter(Boolean).join("\n");
+    if (ta && insertion) {
+      const at = ta.selectionStart;
+      ta.setRangeText(insertion, at, ta.selectionEnd, "end");
+      S.pageText = ta.value; S.pageDirty = true;
+    } else if (insertion) {
+      S.pageText += (S.pageText.endsWith("\n") ? "" : "\n") + insertion; S.pageDirty = true;
+    }
+    toast(`Imported ${imported.length} file(s) into the page`);
+    render();
+    return;
+  }
+  toast("Open a page or the Media tab before dropping files");
+}
+
+async function installFileDrop() {
+  try {
+    await getCurrentWebview().onDragDropEvent((event: any) => {
+      const p: any = event.payload;
+      if (p?.type === "over" || p?.type === "enter") document.body.classList.add("drag-over");
+      else if (p?.type === "leave") document.body.classList.remove("drag-over");
+      else if (p?.type === "drop") {
+        document.body.classList.remove("drag-over");
+        importDroppedPaths(p.paths ?? []).catch((e: any) => toast(`Import failed: ${e?.message ?? e}`));
+      }
+    });
+    S.dropReady = true;
+  } catch (e: any) {
+    call("ui_heartbeat", { info: `drop-listener-failed ${e?.message ?? e}` }).catch(() => null);
+  }
 }
 
 function openModal(kind: string, data?: any) { S.modal = { kind, data }; render(); }

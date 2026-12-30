@@ -430,6 +430,15 @@ pub fn add_media_cmd(state: St<'_>, site_id: String, source: String, rel_dir: St
     media::add_media_file(&root, Path::new(&source), &rel_dir).map_err(err)
 }
 
+/// Files dropped from Finder: `page_path` = Some(page) inserts into that page's media
+/// location and returns Markdown to insert; None imports into the media library.
+#[tauri::command]
+pub fn import_media_cmd(state: St<'_>, site_id: String, paths: Vec<String>, page_path: Option<String>) -> Result<Vec<media::ImportedMedia>, String> {
+    let root = state.site_root(&site_id).ok_or("site not found")?;
+    let sources: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    media::import_dropped(&root, &sources, page_path.as_deref()).map_err(err)
+}
+
 #[tauri::command]
 pub fn rename_media_cmd(state: St<'_>, site_id: String, from: String, new_name: String) -> Result<Vec<String>, String> {
     let root = state.site_root(&site_id).ok_or("site not found")?;
@@ -666,8 +675,10 @@ fn publish_and_record(state: &AppState, site_id: &str, target: &PublishTarget, p
     let res = publish_one(state, site_id, &target.id, password);
     let label = format!("{} ({})", target.display_name(), platform::target_label(&target.kind));
     let blocked = matches!(&res, Ok(v) if v.get("blocked").and_then(Value::as_bool).unwrap_or(false));
-    let ok = res.is_ok() && !blocked;
+    let cancelled = matches!(&res, Err(e) if e.contains("Publish cancelled"));
+    let ok = res.is_ok() && !blocked && !cancelled;
     let summary = match &res {
+        Err(_) if cancelled => "Cancelled".to_string(),
         Err(e) => format!("Failed: {}", e.chars().take(160).collect::<String>()),
         _ if blocked => "Blocked by site check".to_string(),
         Ok(v) => match v.get("summary") {
@@ -696,7 +707,15 @@ pub fn publish_target_cmd(state: St<'_>, site_id: String, target_id: String, pas
         .find(|t| t.id == target_id)
         .cloned()
         .ok_or("target not found")?;
+    crate::publish::cancel::begin();
     publish_and_record(&state, &site_id, &target, password)
+}
+
+/// Cancel any in-flight publish: raise the flag and terminate running upload children.
+#[tauri::command]
+pub fn cancel_publish_cmd() -> Value {
+    crate::publish::cancel::cancel();
+    json!({ "cancelled": true })
 }
 
 #[tauri::command]
@@ -726,6 +745,7 @@ pub async fn publish_all_cmd(state: St<'_>, site_id: String) -> Result<Value, St
     if targets.is_empty() {
         return Ok(json!({ "targets": [] }));
     }
+    crate::publish::cancel::begin();
     let results = tauri::async_runtime::spawn_blocking(move || {
         std::thread::scope(|scope| {
             let handles: Vec<_> = targets

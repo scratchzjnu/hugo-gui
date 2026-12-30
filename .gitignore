@@ -4,3 +4,6 @@ ui/dist/
 dist/
 .DS_Store
 *.log
+
+ui/.build/
+ui/tests/.build/

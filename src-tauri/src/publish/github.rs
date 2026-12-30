@@ -158,8 +158,19 @@ pub fn workflow_yaml(hugo_version: &str, opts: &BuildOptions) -> Result<String> 
 }
 
 fn run_git(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = Command::new("git").current_dir(dir).args(args).output()?;
+    let mut cmd = Command::new("git");
+    cmd.current_dir(dir).args(args);
+    let out = crate::publish::cancel::run_capture(&mut cmd).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::Interrupted {
+            AppError::Invalid("Publish cancelled".into())
+        } else {
+            AppError::Io(e)
+        }
+    })?;
     if !out.status.success() {
+        if crate::publish::cancel::is_cancelled() {
+            return Err(AppError::Invalid("Publish cancelled".into()));
+        }
         return Err(AppError::Command { cmd: format!("git {}", args.join(" ")), message: String::from_utf8_lossy(&out.stderr).to_string() });
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())

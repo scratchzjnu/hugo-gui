@@ -8,14 +8,15 @@
 
 | 检查 | 命令 | 结果 |
 | --- | --- | --- |
-| 单元测试 | `cd src-tauri && cargo test --lib` | 86 passed, 0 failed |
+| 单元测试 | `cd src-tauri && cargo test --lib` | 101 passed, 0 failed |
 | 集成测试（真实 Hugo） | `cargo test --test integration` | 4 passed（探测、Starter 建站并构建、隔离 Check 评分、Server 起停 + HTTP 探活） |
 | 资源回归测试 | `cargo test --test tray_icon_decode` | 1 passed（内嵌托盘 PNG 解码为 22×22 RGBA） |
 | Lint | `cargo clippy --all-targets` | 0 warning |
 | 前端类型 | `cd ui && npx tsc --noEmit` | 通过 |
-| 前端产物 | `npm run build` | `ui/dist` 生成（JS ≈ 49.7 KB，CSS ≈ 8.4 KB） |
+| 前端产物 | `npm run build` | `ui/dist` 生成（JS ≈ 89 KB，CSS ≈ 9.8 KB） |
+| 前端单测 | `cd ui && npm test` | 5 passed（`tests/complete.test.mjs`：`[[`/`{{` 补全触发、过滤、接受与光标位） |
 
-单测分布（2026-12-30 第二轮补充后）：app 19（platform 4 / update 5 / urlscheme 5 / reference 2 / diagnostics 1 / qr 2）、check 7（fixes 5 / health 2）、config 6、content 16（frontmatter 4 / media 3 / pages 4 + op_tests 5）、domain 10（paths 2 / site 3 / snapshot 3 / starter 2）、hugo 13、publish 17（github 6 / manifest 4 / sftp 3 / tests 2）。
+单测分布（2026-12-30 第三轮补充后，共 101）：app 19（platform 4 / update 5 / urlscheme 5 / reference 2 / diagnostics 1 / qr 2）、check 14（fixes 9 / health 5）、config 6、content 17（frontmatter 4 / media 4 / pages 4 + op_tests 5）、domain 11（paths 2 / site 3 / snapshot 4 / starter 2）、hugo 13、publish 21（cancel 2 / github 6 / manifest 4 / sftp 5 / tests 2）。
 
 逐条功能对照见 `docs/acceptance/PARITY.md`（F01–F12 每条目 → 代码位置 + 守护测试）。
 
@@ -60,6 +61,18 @@ ALL GREEN
 | F10 GitHub gh-pages 引擎 | 抽出 `force_replace_gh_pages` / `assert_workflow_owned`，用本地裸仓做真 git 端到端 | `gh_pages_branch_is_replaced_from_build_dir`、`foreign_workflow_is_never_overwritten` |
 | 一键复验 | `scripts/verify.sh` | 本次输出 `ALL GREEN` |
 
+### 2.3 第三轮补齐与新增验证（关闭 PARITY「统计」全部 6 项未闭环）
+
+| 项 | 内容 | 验证 |
+| --- | --- | --- |
+| F04 编辑器内联补全 | `ui/src/complete.ts`（`completionsFor`/`applyCompletion`/`expandSnippet`，`$0` 光标位）；`main.ts` 弹层（↑↓/Tab/Enter/Esc、点击接受、接受后光标落在 `src="` 内） | `ui/tests/complete.test.mjs` 5 项通过（verify.sh 步骤 3 纳入）；release 冒烟 `drop=true` |
+| F05 拖拽导入 | `import_media_cmd` → `media::import_dropped`（库→`static/media`；leaf bundle 页→页旁 `![](name)`；普通页→`/media/...`；HEIC→JPEG、同内容去重、目录跳过）；前端 `installFileDrop` 注册 Tauri `onDragDropEvent`，拖入即插入 Markdown | `dropped_files_import_to_library_or_beside_the_page`；冒烟心跳 `boot-ok … drop=true …` 证明真实 app 内监听注册成功 |
+| F09 四类修复/迁移 | `config-syntax`（`repair_toml_syntax`：补 `]`/`]]`、去重表头，仅修复后 TOML 可解析才生效）、`yaml-quotes`（YAML 配置与 YAML front matter 中 `: ` / `%` / `@` / 反引号开头的顶层值加双引号，保留行尾注释，TOML front matter 不动）、`libsass`→`dartsass`、`workflow-conflict`（删除自管 workflow，非自管拒绝）；`SnapshotStore::delete_file` 使删除类修复可 restore | `fixes` 新增 5 测：`config_syntax_fix_closes_brackets_and_drops_duplicate_tables`、`yaml_quotes_fix_wraps_colon_values_but_keeps_comments`、`libsass_fix_switches_transpiler_to_dartsass`、`workflow_conflict_fix_disables_managed_workflow_and_is_restorable`、`foreign_workflow_conflict_fix_is_refused`；`snapshot::delete_file_is_reversible` |
+| F09 四项 GitHub 只读 finding | `github-pages-url-mismatch`、`github-remote-mismatch`、`github-workflow-conflict`（带修复）、`github-branch-mismatch`（字面 `branches:` 不含当前分支才报，`${{ }}` 表达式跳过） | `parses_github_remotes_and_pages_urls`、`workflow_branches_are_read_literally_and_expressions_are_skipped`、`github_findings_cover_url_conflict_and_branch_mismatch`（临时 git 仓，含 `git init -b main`、commit、origin、gh-pages 分支）、`config_lint_repairs_only_what_it_can_verify` |
+| F10 取消终止子进程 | `publish/cancel.rs`：`begin()`/`cancel()`（向已注册子进程发 SIGTERM）/`run_capture()`；`sftp`、FTP `curl`、`git`（含 push）全部经 `run_capture`；UI 上传阶段 `Cancel Publish` → `cancel_publish_cmd`；目标状态记 `Cancelled` | `cancel_terminates_running_child`（杀掉真正在跑的 `sleep 30`，耗时 < 3s）、`run_capture_refuses_after_cancel_and_recovers_on_begin` |
+| F10 FTP 合并登录 | `Transport::upload_batch`；`FTP_BATCH_SIZE = 50`，每 50 文件一个 `curl --config`（`curl_batch_config` 生成 `upload-file`/`url` 对）；SFTP 多文件合并为单个 sftp batch | `curl_batch_config_uploads_every_pair_in_one_invocation`（用 `file://` URL 真跑 curl，单次调用拷完 3 个文件并校验内容与顺序）、`ftp_batches_are_chunked_by_fifty`；`incremental_publish_uploads_protection_first_and_deletes` 保持通过 |
+| 一键复验 | `scripts/verify.sh` | 输出 `ALL GREEN`（101 + 4 + 1、前端 5、冒烟心跳 `boot-ok sites=1 pages=1 targets=0 crash=none drop=true dom=3224 selected=verify000001`、1313 端口首页/文章 200） |
+
 ## 3. 功能清单对照（F01–F12）
 
 | 域 | 状态 | 说明与证据 |
@@ -75,7 +88,7 @@ ALL GREEN
 | F09 配置编辑 | 完成 | 表单/Raw/diff/冲突；`config::edit` |
 | F10 快照与撤销 | 完成 | 写前快照、失败拒写、Undo File、Restore；`domain::snapshot` |
 | F11 主题与模板预览 | 完成 | 主题列表/新建/合并树/链接策略；`config::theme` |
-| F12 检查与修复、发布、设置 | 完成（有联外网限制，见 §4） | Check 评分、9 类 Fix（diff 预览+快照）、GitHub Pages 双策略、SFTP/FTP 增量、多目标并行发布、设置/菜单栏/通知/崩溃报告/Reference/诊断/更新检查/URL scheme |
+| F12 检查与修复、发布、设置 | 完成（有联外网限制，见 §4） | Check 评分、14 类检查/修复（10 类改写 + 4 类迁移/冲突）、4 项 GitHub 只读 finding、GitHub Pages 双策略、SFTP/FTP 增量（FTP 50 文件合并登录）、多目标并行发布与取消、设置/菜单栏/通知/崩溃报告/Reference/诊断/更新检查/URL scheme |
 
 ## 4. 偏差与未做实机验证项
 
@@ -89,7 +102,7 @@ ALL GREEN
 | Sparkle 式自动替换安装 | 部分 | 改为"检查→release notes→确认→下载 DMG 并打开"，由用户拖入 Applications；未签名应用不能静默自更 |
 | Sparkle appcast / 系统画像禁用 | 符合 | 更新检查仅带通用 User-Agent，无任何设备或用户标识 |
 
-未实现项与简化项（内联补全、拖拽导入、4 类修复、发布取消、FTP 合并登录、4 项只读 GitHub finding）逐条列在 `docs/acceptance/PARITY.md` 末尾「统计」，不在本文重复。
+第三轮已关闭 `docs/acceptance/PARITY.md`「统计」原列的 6 项未闭环（内联补全、拖拽导入、4 类修复、发布取消、FTP 合并登录、4 项只读 GitHub finding）。现存简化 9 处与联外网限制逐条列在 `PARITY.md` 末尾「统计」，不在本文重复；未实现功能缺口为 0 项。
 
 ## 5. 打包
 
