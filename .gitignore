@@ -7,3 +7,14 @@ dist/
 
 ui/.build/
 ui/tests/.build/
+
+# local agent/session state and tool artefacts
+.workbuddy/
+*.miora
+
+# python caches from the live-host test servers
+__pycache__/
+*.pyc
+
+.env
+.env.*
