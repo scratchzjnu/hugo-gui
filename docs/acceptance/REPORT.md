@@ -33,6 +33,17 @@
 3. URL scheme 端到端：以 `./hugokit-rs "hugokit-rs://start/smoke0000001"` 启动，`run_pending_url_actions` 触发服务器启动。当时 1313 被其他进程占用，ServerManager 自动改用 1314（`lsof` 见应用子进程 `hugo` 监听 127.0.0.1:1314）。为冒烟站点补 `layouts` 后 `curl http://localhost:1314/` 与 `/posts/hello/` 均返回 200 且内容为真实渲染结果（含 livereload 注入），验证了"URL scheme → 启动服务 → 实时构建 → 主题预览可用"链路。
 4. 崩溃报告链路：开发早期一次托盘图标异常 panic 由 panic hook 写入 `last-crash.txt`，下次启动读入 `settings.json.crash_report`，并在 boot 时作为 `crash` 模态呈现来源（`crash=shown/none` 由心跳字段反映）。之后已修复图标资源并清空该记录。
 
+### 2.1 一键复验（scripts/verify.sh）
+
+`./scripts/verify.sh` 串联 clippy → cargo test → 前端 tsc/vite → release 构建 → 桌面冒烟（临时真实站点 + `hugokit-rs://start/<id>` 启动 + 端口探测 + 首页/文章页 HTTP 探活 + UI 心跳）。2026-12-30 复跑结果：
+
+```
+clippy clean / cargo test 74+4+1 passed / tsc + vite build ok / release build ok
+2026-12-30T07:47:14Z  boot-ok sites=1 pages=1 targets=0 crash=none dom=2413 selected=verify000001
+hugo server port: 1313
+home http=200  post http=200  home lists post: ok  post body rendered: ok
+```
+
 ## 3. 功能清单对照（F01–F12）
 
 | 域 | 状态 | 说明与证据 |

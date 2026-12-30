@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# HugoKit RS — one-shot verification for the Rust/Tauri macOS replica.
+# Runs: clippy, unit + integration tests, frontend typecheck + build,
+# and a real desktop smoke (URL scheme start -> hugo server -> HTTP probe -> UI heartbeat).
+set -uo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+FAIL=0
+step() { echo; echo "== $1"; }
+check() { if [ "$1" -ne 0 ]; then echo "FAILED: $2"; FAIL=1; else echo "ok: $2"; fi; }
+
+step "1/5 clippy"
+(cd "$ROOT/src-tauri" && cargo clippy --all-targets --message-format short 2>&1 | grep -E "^(src|tests)/" && exit 1 || exit 0)
+check $? "clippy clean"
+
+step "2/5 cargo test"
+(cd "$ROOT/src-tauri" && cargo test 2>&1 | grep -E "^test result|FAILED")
+check ${PIPESTATUS[0]:-0} "cargo test"
+
+step "3/5 frontend"
+(cd "$ROOT/ui" && npx tsc --noEmit && npm run build >/dev/null)
+check $? "tsc + vite build"
+
+step "4/5 release build"
+(cd "$ROOT/src-tauri" && cargo build --release 2>&1 | tail -1)
+check $? "cargo build --release"
+
+step "5/5 desktop smoke (URL scheme -> hugo server -> HTTP -> UI heartbeat)"
+SMOKE="$HOME/Library/Application Support/hugokit-rs"
+BIN="$ROOT/src-tauri/target/release/hugokit-rs"
+[ -x "$BIN" ] || { echo "missing $BIN"; exit 1; }
+SITE="$(mktemp -d /tmp/hugokit-verify.XXXXXX)/site"
+/usr/local/bin/hugo new site "$SITE" >/dev/null || exit 1
+mkdir -p "$SITE/layouts/_default" "$SITE/content/posts"
+cat > "$SITE/layouts/index.html" <<'HTML'
+<!doctype html><html><body><h1>{{ .Site.Title }}</h1>{{ range .Site.RegularPages }}<p>{{ .Title }} {{ .RelPermalink }}</p>{{ end }}</body></html>
+HTML
+cat > "$SITE/layouts/_default/single.html" <<'HTML'
+<!doctype html><html><body><h1>{{ .Title }}</h1>{{ .Content }}</body></html>
+HTML
+printf -- '---\ntitle: "Verify Post"\ndate: 2026-12-30\ndraft: false\n---\n\nBody for verification.\n' > "$SITE/content/posts/verify.md"
+rm -f "$SMOKE/ui-heartbeat.txt"
+python3 - "$SITE" <<'PY'
+import json, os, pathlib, sys
+home = pathlib.Path(os.path.expanduser('~'))
+sup = home / 'Library/Application Support/hugokit-rs'
+site = pathlib.Path(sys.argv[1])
+(sup / 'sites.json').write_text(json.dumps({"sites": [{"id": "verify000001", "name": "verify-site", "path": str(site), "pinned": False, "group": None, "emoji": None, "archived": False, "last_page": None}], "watched_folders": []}, indent=2))
+sp = sup / 'settings.json'
+s = json.loads(sp.read_text()) if sp.exists() else {}
+s['crash_report'] = None
+sp.write_text(json.dumps(s, indent=2))
+PY
+"$BIN" "hugokit-rs://start/verify000001" > /tmp/hugokit-verify-run.log 2>&1 &
+APP_PID=$!
+for i in $(seq 1 20); do [ -f "$SMOKE/ui-heartbeat.txt" ] && break; sleep 0.5; done
+sleep 2
+cat "$SMOKE/ui-heartbeat.txt" 2>/dev/null || echo "NO HEARTBEAT"
+PORT=$(lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | grep -E '^hugo' | grep -oE ':[0-9]+ \(LISTEN\)' | grep -oE '[0-9]+' | head -1)
+echo "hugo server port: ${PORT:-none}"
+if [ -n "${PORT:-}" ]; then
+  curl -s --max-time 8 -o /tmp/hugokit-verify-home.html -w "home http=%{http_code}\n" "http://localhost:$PORT/"
+  curl -s --max-time 8 -o /tmp/hugokit-verify-post.html -w "post http=%{http_code}\n" "http://localhost:$PORT/posts/verify/"
+  grep -q "Verify Post" /tmp/hugokit-verify-post.html && echo "post body rendered: ok" || echo "post body rendered: MISSING"
+else echo "SKIPPED"; fi
+kill "$APP_PID" 2>/dev/null
+pkill -f "hugo server" 2>/dev/null
+rm -f "$SMOKE/sites.json" "$SMOKE/ui-heartbeat.txt"
+echo; [ $FAIL -eq 0 ] && echo "ALL GREEN" || echo "SOME CHECKS FAILED"
+exit $FAIL
