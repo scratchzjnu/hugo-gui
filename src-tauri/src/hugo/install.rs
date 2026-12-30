@@ -20,11 +20,14 @@ pub struct GithubRelease {
 pub struct GithubAsset {
     pub name: String,
     pub browser_download_url: String,
+    /// `sha256:<hex>` digest reported by the GitHub releases API (present for recent uploads).
+    #[serde(default)]
+    pub digest: Option<String>,
 }
 
 pub fn curl_bytes(url: &str) -> Result<Vec<u8>> {
     let out = Command::new("/usr/bin/curl")
-        .args(["--fail", "--location", "--silent", "--show-error", "--max-time", "60", url])
+        .args(["--fail", "--location", "--silent", "--show-error", "--http1.1", "--max-time", "60", "--retry", "3", "--retry-delay", "1", "--retry-all-errors", url])
         .output()?;
     if !out.status.success() {
         return Err(AppError::Network(format!(
@@ -38,8 +41,10 @@ pub fn curl_bytes(url: &str) -> Result<Vec<u8>> {
 pub fn curl_download(url: &str, dest: &Path) -> Result<()> {
     let out = Command::new("/usr/bin/curl")
         .args([
-            "--fail", "--location", "--silent", "--show-error", "--max-time", "1800",
-            "--retry", "3", "--retry-delay", "2",
+            // HTTP/1.1 avoids HTTP/2 framing stalls seen through local proxies; retry-all-errors
+            // re-attempts dropped transfers instead of failing on the first framing error.
+            "--fail", "--location", "--silent", "--show-error", "--http1.1", "--max-time", "1800",
+            "--retry", "5", "--retry-delay", "2", "--retry-all-errors",
             "--output", dest.to_str().ok_or_else(|| AppError::Invalid("bad path".into()))?,
             url,
         ])
@@ -86,6 +91,16 @@ pub fn verify_checksum(path: &Path, checksums_text: &str, asset_name: &str) -> R
         return Err(AppError::Network(format!(
             "checksum mismatch for {asset_name}: expected {expected}, got {actual}"
         )));
+    }
+    Ok(())
+}
+
+/// Verify a downloaded asset against a `sha256:<hex>` digest from the releases API.
+pub fn verify_asset_digest(path: &Path, digest: &str) -> Result<()> {
+    let expected = digest.strip_prefix("sha256:").ok_or_else(|| AppError::Network(format!("unsupported asset digest {digest}")))?;
+    let actual = sha256_file(path)?;
+    if !actual.eq_ignore_ascii_case(expected) {
+        return Err(AppError::Network(format!("digest mismatch: expected {expected}, got {actual}")));
     }
     Ok(())
 }
@@ -315,19 +330,62 @@ pub fn ensure_dart_sass(hugo_path: Option<&Path>) -> Result<PathBuf> {
         "aarch64" => "arm64",
         _ => "x64",
     };
-    let name = format!("dart-sass-{release_tag}_macos_{arch}.tar.gz", release_tag = release.tag_name);
-    let chosen = asset(&release, &name)
-        .ok_or_else(|| AppError::Network(format!("no Dart Sass asset {name}")))?;
+    let candidates = [
+        format!("dart-sass-{}-macos-{arch}.tar.gz", release.tag_name),
+        format!("dart-sass-{}_macos_{arch}.tar.gz", release.tag_name),
+    ];
+    let chosen = candidates
+        .iter()
+        .find_map(|name| asset(&release, name))
+        .ok_or_else(|| AppError::Network(format!("no Dart Sass asset for {} ({arch})", release.tag_name)))?;
     let dir = tempfile::tempdir()?;
     let archive = dir.path().join(&chosen.name);
     curl_download(&chosen.browser_download_url, &archive)?;
     if let Some(checksums) = asset(&release, "checksums.txt") {
         let text = curl_bytes(&checksums.browser_download_url)?;
         verify_checksum(&archive, &String::from_utf8_lossy(&text), &chosen.name)?;
+    } else if let Some(digest) = &chosen.digest {
+        verify_asset_digest(&archive, digest)?;
+    } else {
+        return Err(AppError::Network(format!("no checksum or digest published for {}", chosen.name)));
     }
-    let extract_dir = dir.path().join("extract");
+    let dest = unpack_dart_sass(&archive, &target_dir)?;
+    let _ = info_for_binary; // keep detect import used for potential future probes
+    Ok(dest)
+}
+
+fn copy_tree_contents(src: &Path, dest: &Path) -> Result<()> {
+    fs::create_dir_all(dest)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = dest.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_tree_contents(&from, &to)?;
+        } else if kind.is_symlink() {
+            let target = fs::read_link(&from)?;
+            let _ = fs::remove_file(&to);
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&target, &to)?;
+        } else {
+            fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
+}
+
+/// Unpack a Dart Sass `.tar.gz` distribution into `target_dir`.
+///
+/// The archive's `sass` entry is a launcher script that execs `src/dart` (with
+/// `src/sass.snapshot`) relative to its own directory, so the whole distribution — not just
+/// the `sass` file — must be installed. Contents are staged first and moved into place so a
+/// failure never leaves a launcher without its `src/` runtime.
+pub fn unpack_dart_sass(archive: &Path, target_dir: &Path) -> Result<PathBuf> {
+    let scratch = tempfile::tempdir()?;
+    let extract_dir = scratch.path().join("extract");
     fs::create_dir_all(&extract_dir)?;
-    let file = fs::File::open(&archive)?;
+    let file = fs::File::open(archive)?;
     tar::Archive::new(GzDecoder::new(file)).unpack(&extract_dir)?;
     let sass_bin = walkdir::WalkDir::new(&extract_dir)
         .into_iter()
@@ -335,9 +393,27 @@ pub fn ensure_dart_sass(hugo_path: Option<&Path>) -> Result<PathBuf> {
         .find(|e| e.file_name() == "sass" && e.metadata().map(|m| m.is_file()).unwrap_or(false))
         .map(|e| e.into_path())
         .ok_or_else(|| AppError::Network("sass binary missing from archive".into()))?;
-    fs::create_dir_all(&target_dir)?;
+    let dist_root = sass_bin.parent().ok_or_else(|| AppError::Network("sass archive has no root".into()))?;
+    fs::create_dir_all(target_dir)?;
+    let staging = target_dir.join(".sass.hugokit-staging");
+    if staging.exists() {
+        fs::remove_dir_all(&staging)?;
+    }
+    copy_tree_contents(dist_root, &staging)?;
+    // Move every staged entry into place; replacing a stale previous install if present.
+    for entry in fs::read_dir(&staging)? {
+        let entry = entry?;
+        let to = target_dir.join(entry.file_name());
+        if entry.file_type()?.is_dir() && to.is_dir() {
+            // Merge directories (e.g. an existing src/): remove the old one, move the new one.
+            fs::remove_dir_all(&to)?;
+        } else if to.is_file() || to.is_symlink() {
+            fs::remove_file(&to)?;
+        }
+        fs::rename(entry.path(), &to)?;
+    }
+    let _ = fs::remove_dir_all(&staging);
     let dest = target_dir.join("sass");
-    fs::copy(&sass_bin, &dest)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -345,7 +421,6 @@ pub fn ensure_dart_sass(hugo_path: Option<&Path>) -> Result<PathBuf> {
         perms.set_mode(0o755);
         fs::set_permissions(&dest, perms)?;
     }
-    let _ = info_for_binary; // keep detect import used for potential future probes
     Ok(dest)
 }
 
@@ -436,6 +511,90 @@ mod tests {
         fs::write(root.join("assets/sass/main.sass"), "body
   color: red").unwrap();
         assert!(site_needs_sass(root));
+    }
+
+    #[test]
+    fn dart_sass_picks_hyphenated_asset_and_verifies_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("dart-sass.tar.gz");
+        fs::write(&p, b"dart-sass-archive").unwrap();
+        let hash = sha256_file(&p).unwrap();
+        verify_asset_digest(&p, &format!("sha256:{hash}")).unwrap();
+        assert!(verify_asset_digest(&p, &format!("sha256:{}", "0".repeat(64))).is_err());
+        assert!(verify_asset_digest(&p, "md5:abc").is_err());
+        // Released names are `dart-sass-<tag>-macos-<arch>.tar.gz`; the underscore form
+        // is kept as fallback for older releases.
+        let release: GithubRelease = serde_json::from_str(&format!(r#"{{"tag_name":"2.3.0","assets":[
+            {{"name":"dart-sass-2.3.0-macos-x64.tar.gz","browser_download_url":"https://example.com/a.tgz","digest":"sha256:{hash}"}}
+        ]}}"#)).unwrap();
+        let tag = &release.tag_name;
+        let mut found = None;
+        for name in [format!("dart-sass-{tag}-macos-x64.tar.gz"), format!("dart-sass-{tag}_macos_x64.tar.gz")] {
+            if let Some(a) = asset(&release, &name) { found = Some(a); break; }
+        }
+        let chosen = found.unwrap();
+        assert_eq!(chosen.name, "dart-sass-2.3.0-macos-x64.tar.gz");
+        assert_eq!(chosen.digest.as_deref(), Some(format!("sha256:{hash}").as_str()));
+    }
+
+    #[test]
+    fn unpack_dart_sass_installs_launcher_with_its_runtime() {
+        // Mirrors the real layout: dart-sass/sass is a launcher that execs src/dart next to it.
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("dart-sass");
+        fs::create_dir_all(src.join("src")).unwrap();
+        fs::write(src.join("sass"), "#!/bin/sh\nDIR=\"$(dirname \"$0\")\"\nexec \"$DIR/src/dart\" \"$DIR/src/sass.snapshot\" \"$@\"\n").unwrap();
+        fs::write(src.join("src/dart"), "#!/bin/sh\ncat \"$(dirname \"$0\")/sass.snapshot\"\necho \"$*\"\n").unwrap();
+        fs::write(src.join("src/sass.snapshot"), "sass-runtime-ok").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(src.join("sass"), fs::Permissions::from_mode(0o755)).unwrap();
+            fs::set_permissions(src.join("src/dart"), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let archive = dir.path().join("dart-sass.tar.gz");
+        let status = Command::new("/usr/bin/tar")
+            .args(["-czf", archive.to_str().unwrap(), "-C", dir.path().to_str().unwrap(), "dart-sass"])
+            .status().unwrap();
+        assert!(status.success());
+        let target = dir.path().join("bin");
+        // A previous partial install (launcher only) must be replaced cleanly.
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("sass"), "stale").unwrap();
+        let sass = unpack_dart_sass(&archive, &target).unwrap();
+        assert_eq!(sass, target.join("sass"));
+        assert!(target.join("src/dart").is_file());
+        let out = Command::new(&sass).arg("--version").output().unwrap();
+        assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("sass-runtime-ok") && text.contains("--version"), "got {text}");
+        assert!(!target.join(".sass.hugokit-staging").exists());
+    }
+
+    #[test]
+    #[ignore = "manual: needs HUGOKIT_REAL_PKG pointing at a downloaded hugo_<v>_darwin-universal.pkg"]
+    fn extracts_binary_from_downloaded_real_pkg() {
+        let pkg = std::env::var("HUGOKIT_REAL_PKG").expect("set HUGOKIT_REAL_PKG to a real Hugo .pkg");
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("hugo");
+        extract_binary_from_pkg(Path::new(&pkg), "hugo", &dest).unwrap();
+        let out = Command::new(&dest).arg("version").output().unwrap();
+        assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.starts_with("hugo v0."), "got {text}");
+        let parsed = parse_version(&text).unwrap();
+        assert!(!parsed.version.is_empty());
+    }
+
+    #[test]
+    #[ignore = "network: downloads Dart Sass from GitHub into a temp dir"]
+    fn downloads_and_verifies_dart_sass_for_this_arch() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake_hugo = dir.path().join("bin/hugo");
+        fs::create_dir_all(fake_hugo.parent().unwrap()).unwrap();
+        let sass = ensure_dart_sass(Some(&fake_hugo)).unwrap();
+        assert_eq!(sass, dir.path().join("bin/sass"));
+        let out = Command::new(&sass).arg("--version").output().unwrap();
+        assert!(out.status.success(), "sass --version failed: {}", String::from_utf8_lossy(&out.stderr));
     }
 
     #[test]
