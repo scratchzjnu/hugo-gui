@@ -1,0 +1,14 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{{ partial "seo.html" . }}
+<link rel="icon" href="{{ "favicon.svg" | relURL }}" type="image/svg+xml">
+{{ if site.Params.showThemeToggle }}<script>
+  (function () {
+    try {
+      var saved = localStorage.getItem("hugokit-starter-theme");
+      if (saved) document.documentElement.dataset.theme = saved;
+    } catch (e) {}
+  })();
+</script>{{ end }}
+<link rel="stylesheet" href="{{ "css/style.css" | relURL }}">
+<link rel="alternate" type="application/rss+xml" href="{{ "index.xml" | relURL }}" title="{{ site.Title }}">

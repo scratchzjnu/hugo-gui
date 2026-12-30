@@ -4,7 +4,7 @@ import "./styles.css";
 // ---------- types ----------
 interface SiteRecord { id: string; name: string; path: string; pinned: boolean; group: string | null; emoji: string | null; archived: boolean; last_page: string | null; }
 interface SiteEntry { record: SiteRecord; valid: boolean; warning: string | null; pages: number; drafts: number; active_targets: number; }
-interface Page { path: string; section: string; title: string; date: string | null; draft: boolean; tags: string[]; categories: string[]; weight: number | null; is_section_landing: boolean; is_leaf_bundle: boolean; bundle_resources: string[]; word_count: number; char_count: number; reading_time_minutes: number; modified: number; }
+interface Page { path: string; section: string; title: string; date: string | null; draft: boolean; description?: string | null; tags: string[]; categories: string[]; publish_date?: string | null; expiry_date?: string | null; weight: number | null; is_section_landing: boolean; is_leaf_bundle: boolean; bundle_resources: string[]; word_count: number; char_count: number; reading_time_minutes: number; modified: number; }
 interface ServerState { Stopped?: null; Starting?: null; Running?: { port: number; url: string; pid: number }; ObservingExternal?: { port: number; pid: number }; Failed?: string; }
 interface Target { id: string; name: string; paused: boolean; kind: any; last_status?: string | null; last_published_at?: string | null; }
 
@@ -47,6 +47,12 @@ const S = {
   lastPublish: null as any,
   crashReport: null as string | null,
   updateInfo: null as any,
+  selectedMedia: null as any,
+  showFind: false,
+  findQuery: "",
+  replaceQuery: "",
+  checked: new Set<string>(),
+  sortMode: "date" as "date" | "title" | "custom",
 };
 
 const $ = (sel: string) => document.querySelector(sel) as HTMLElement | null;
@@ -81,6 +87,7 @@ async function boot() {
   if (first) await selectSite(first.record.id);
   render();
   setInterval(refreshServerStates, 2500);
+  setInterval(() => { call("poll_server_notifications").then((ids: any) => { if (Array.isArray(ids) && ids.length) { for (const id of ids) { delete S.server[id]; } refreshServerStates(); } }).catch(() => null); }, 3000);
   setInterval(refreshLogsIfOpen, 1500);
   window.addEventListener("keydown", onKey);
   call("ui_heartbeat", { info: `boot-ok sites=${S.sites.length} pages=${S.pages.length} targets=${S.targets.length} crash=${S.crashReport ? "shown" : "none"} dom=${document.querySelector("#app")?.innerHTML.length ?? 0} selected=${S.siteId ?? "none"}` }).catch(() => null);
@@ -112,7 +119,16 @@ async function loadPages() {
 }
 
 // ---------- server ----------
-async function startServer() { if (!S.siteId) return; try { S.server[S.siteId] = await call("start_server", { siteId: S.siteId }); } catch {} render(); }
+async function startServer() {
+  if (!S.siteId) return;
+  try {
+    const res = await call("start_server", { siteId: S.siteId });
+    S.server[S.siteId] = res;
+    const want = S.siteSettings?.server?.port;
+    if (res?.Running?.port && want && res.Running.port !== want) toast(`Port ${want} is in use — using ${res.Running.port}`);
+  } catch {}
+  render();
+}
 async function stopServer() { if (!S.siteId) return; await call("stop_server", { siteId: S.siteId }); await refreshServer(S.siteId); render(); }
 async function restartServer() { if (!S.siteId) return; S.server[S.siteId] = await call("restart_server", { siteId: S.siteId }); render(); }
 
@@ -155,19 +171,50 @@ async function saveFrontMatter(field: string, value: any, kind: string) {
   if (res.changed) { S.pageText = res.text; toast("Front matter saved"); await loadPages(); }
 }
 
+const pageWhen = (p: Page): number | null => { const raw = p.publish_date || p.date; const t = raw ? Date.parse(raw) : NaN; return isNaN(t) ? null : t; };
+const isFuture = (p: Page) => { const t = pageWhen(p); return t !== null && t > Date.now(); };
+const isExpired = (p: Page) => { const t = p.expiry_date ? Date.parse(p.expiry_date) : NaN; return !isNaN(t) && t < Date.now(); };
+const isPublished = (p: Page) => !p.draft && !isFuture(p) && !isExpired(p);
 function filteredPages(): Page[] {
   let list = S.pages;
   if (S.filter === "drafts") list = list.filter((p) => p.draft);
+  else if (S.filter === "published") list = list.filter((p) => isPublished(p));
+  else if (S.filter === "scheduled") list = list.filter((p) => isFuture(p));
+  else if (S.filter === "expired") list = list.filter((p) => isExpired(p));
+  else if (S.filter === "changed") list = list.filter((p) => Date.now() - p.modified < 24 * 3600 * 1000);
   else if (S.filter.startsWith("section:")) list = list.filter((p) => p.section === S.filter.slice(8));
   if (S.search.trim()) {
     const q = S.search.toLowerCase();
     list = list.filter((p) => p.title.toLowerCase().includes(q) || p.path.toLowerCase().includes(q) || p.section.toLowerCase().includes(q));
   }
-  return list;
+  const sorted = [...list];
+  if (S.sortMode === "title") sorted.sort((a, b) => a.title.localeCompare(b.title));
+  else if (S.sortMode === "custom") sorted.sort((a, b) => (a.weight ?? 999999) - (b.weight ?? 999999));
+  return sorted;
 }
 
 // ---------- media ----------
 async function loadMedia() { if (S.siteId) S.media = await call("list_media", { siteId: S.siteId }); }
+async function quickLookMedia(path: string) { await call("quick_look_media", { siteId: S.siteId, path }); }
+async function trashMedia(path: string) {
+  if (!confirm(`Move ${path.split("/").pop()} to the Trash? Pages that reference it will be listed after the move.`)) return;
+  const used = await call("trash_media", { siteId: S.siteId, path });
+  if (Array.isArray(used) && used.length) toast(`Referenced by ${used.length} page(s) — update them`);
+  S.selectedMedia = null;
+  await loadMedia(); render();
+}
+async function renameMedia(from: string) {
+  const name = prompt("New name", from.split("/").pop()); if (!name) return;
+  const touched = await call("rename_media_cmd", { siteId: S.siteId, from, newName: name });
+  if (Array.isArray(touched) && touched.length) toast(`Updated references in ${touched.length} page(s)`);
+  await loadMedia(); render();
+}
+function moveMediaSelection(delta: number) {
+  if (!S.media.length) return;
+  const idx = S.media.findIndex((m: any) => m.path === S.selectedMedia?.path);
+  const next = idx < 0 ? 0 : Math.min(S.media.length - 1, Math.max(0, idx + delta));
+  S.selectedMedia = S.media[next]; render();
+}
 
 // ---------- config ----------
 async function loadConfig() {
@@ -274,6 +321,7 @@ function renderSidebar(): string {
         <button class="site-dot ${isRunning(st) ? "running" : ""}" data-site-toggle="${s.record.id}" title="Start/Stop server"></button>
         <span class="name">${esc(s.record.emoji ?? "")} ${esc(s.record.name)}</span>
         ${s.record.pinned ? '<span class="small">📌</span>' : ""}
+        <button class="site-menu-btn" data-site-menu="${s.record.id}" title="Site actions">⋯</button>
       </div>`;
     }
   }
@@ -319,27 +367,44 @@ function renderListColumn(): string {
       <input id="page-search" placeholder="⌘F Search pages" value="${esc(S.search)}" />
       <div class="list-filters">
         <button class="chip ${S.filter === "all" ? "active" : ""}" data-filter="all">All ${S.pages.length}</button>
+        <button class="chip ${S.filter === "published" ? "active" : ""}" data-filter="published">Published ${S.pages.filter(isPublished).length}</button>
         <button class="chip ${S.filter === "drafts" ? "active" : ""}" data-filter="drafts">Drafts ${drafts}</button>
+        <button class="chip ${S.filter === "scheduled" ? "active" : ""}" data-filter="scheduled">Scheduled ${S.pages.filter(isFuture).length}</button>
+        <button class="chip ${S.filter === "expired" ? "active" : ""}" data-filter="expired">Expired ${S.pages.filter(isExpired).length}</button>
+        <button class="chip ${S.filter === "changed" ? "active" : ""}" data-filter="changed">Changed ${S.pages.filter((p) => Date.now() - p.modified < 24 * 3600 * 1000).length}</button>
         ${sections.map((s) => `<button class="chip ${S.filter === "section:" + s ? "active" : ""}" data-filter="section:${esc(s)}">${esc(s || "(root)")}</button>`).join("")}
+      </div>
+      <div class="list-filters" style="align-items:center">
+        <select id="page-sort" title="Sort pages">
+          <option value="date" ${S.sortMode === "date" ? "selected" : ""}>Sort: Date</option>
+          <option value="title" ${S.sortMode === "title" ? "selected" : ""}>Sort: Title</option>
+          <option value="custom" ${S.sortMode === "custom" ? "selected" : ""}>Sort: Custom order</option>
+        </select>
+        ${S.checked.size ? `<button class="btn small primary" id="batch-edit">Batch Edit (${S.checked.size})…</button> <button class="btn small" id="clear-checked">Clear</button>` : ""}
       </div>
       <button class="btn small" id="new-page">＋ New Page (⌘N)</button>
     </div><div class="page-list">`;
     for (const p of filteredPages()) {
+      const isChecked = S.checked.has(p.path);
       html += `<div class="page-row ${S.selected?.path === p.path ? "active" : ""}" data-page="${esc(p.path)}">
-        <span class="title">${p.draft ? "◌ " : ""}${esc(p.title)} ${p.is_leaf_bundle ? `<span class="pill">📁 ${p.bundle_resources.length}</span>` : ""} ${p.is_section_landing ? `<span class="pill">section</span>` : ""}</span>
-        <span class="meta">${esc(p.section || "(root)")} ${p.date ? "· " + esc(String(p.date).slice(0, 10)) : ""} · ${p.word_count} words</span>
+        <span class="title"><input type="checkbox" class="page-check" data-check="${esc(p.path)}" ${isChecked ? "checked" : ""}/> ${p.draft ? "◌ " : ""}${esc(p.title)} ${p.is_leaf_bundle ? `<span class="pill">📁 ${p.bundle_resources.length}</span>` : ""} ${p.is_section_landing ? `<span class="pill">section</span>` : ""}
+          ${S.sortMode === "custom" ? `<button class="btn small" data-move-page="up" data-path="${esc(p.path)}" title="Move up">↑</button><button class="btn small" data-move-page="down" data-path="${esc(p.path)}" title="Move down">↓</button>` : ""}</span>
+        <span class="meta">${esc(p.section || "(root)")} ${p.date ? "· " + esc(String(p.date).slice(0, 10)) : ""} · ${p.word_count} words${p.weight !== null && p.weight !== undefined ? " · weight " + p.weight : ""}</span>
       </div>`;
     }
     if (!S.pages.length) html += `<div class="empty">This site has no pages yet. Press ⌘N to create one.</div>`;
     html += `</div>`;
   } else if (S.tab === "media") {
-    html += `<div class="list-header"><button class="btn small" id="refresh-media">Refresh</button></div><div class="media-area"><div class="media-grid">`;
+    html += `<div class="list-header"><button class="btn small" id="new-album">＋ New Album</button> <button class="btn small" id="refresh-media">Refresh</button></div><div class="media-area"><div class="media-grid">`;
     for (const m of S.media) {
-      html += `<div class="media-card"><div class="thumb">${m.is_image ? "🖼" : "📄"}</div><b>${esc(m.name)}</b><span class="small">${esc(m.album)} · ${(m.size / 1024).toFixed(0)} KB</span>
-        <button class="btn small" data-rename-media="${esc(m.path)}">Rename</button></div>`;
+      const act = S.selectedMedia?.path === m.path ? "active" : "";
+      html += `<div class="media-card ${act}" data-media="${esc(m.path)}"><div class="thumb">${m.is_image ? "🖼" : "📄"}</div><b>${esc(m.name)}</b><span class="small">${esc(m.album)} · ${(m.size / 1024).toFixed(0)} KB</span>
+        <button class="btn small" data-ql-media="${esc(m.path)}">Quick Look</button>
+        <button class="btn small" data-rename-media="${esc(m.path)}">Rename</button>
+        <button class="btn small danger" data-trash-media="${esc(m.path)}">Trash</button></div>`;
     }
-    if (!S.media.length) html += `<div class="empty">No media yet.</div>`;
-    html += `</div></div>`;
+    if (!S.media.length) html += `<div class="empty">No media yet. Use Add Media for a new album, or drop files in Finder.</div>`;
+    html += `</div><div class="small" style="padding:8px 2px">Arrow keys move · Space Quick Look · Return rename · ⌘⌫ move to Trash</div></div>`;
   } else {
     const sections = ["server", "config", "publishing", "theme", "check", "history", "general"];
     html += `<div class="section-tabs">${sections.map((s) => `<button class="${S.section === s ? "active" : ""}" data-section="${s}">${s[0].toUpperCase() + s.slice(1)}</button>`).join("")}</div>
@@ -366,9 +431,11 @@ function renderMainColumn(): string {
       <button class="chip ${S.editorMode === "preview" ? "active" : ""}" data-mode="preview">Preview</button>
       <span class="spacer" style="flex:1"></span>
       <button class="btn small" id="save-page">Save ⌘S</button>
+      <button class="btn small" id="toggle-find">Find ⌘F</button>
       <button class="btn small" id="toggle-inspector">Inspector</button>
       <button class="btn small" id="open-editor">Open in Editor</button>
     </div>
+    ${S.showFind && S.editorMode !== "preview" ? `<div class="find-bar"><input id="find-input" placeholder="Find in page" value="${esc(S.findQuery)}" /><input id="replace-input" placeholder="Replace with" value="${esc(S.replaceQuery)}" /><button class="btn small" id="find-next">Next</button><button class="btn small" id="replace-all">Replace All</button><button class="btn small" id="find-close">✕</button></div>` : ""}
     ${S.editorMode !== "preview" ? `<textarea id="page-editor">${esc(S.pageText)}</textarea>` : `<div class="small">Rendered preview ${isRunning(st) ? "uses your Hugo server" : "requires the server; start it from the toolbar"}.</div>`}
     <div class="foot"><span>${p.word_count} words · ${p.char_count} chars · ${p.reading_time_minutes} min read</span><span>${esc(p.path)}</span></div>
   </div>`;
@@ -398,6 +465,13 @@ function renderInspector(p: Page): string {
     <button class="btn small" id="show-outline">Outline</button>
     <button class="btn small" id="show-versions">Versions</button>
     <div id="inspector-extra" class="small"></div>
+    <div class="hr"></div>
+    <div class="section-title">Page actions</div>
+    <button class="btn small" id="copy-page">Duplicate</button>
+    <button class="btn small" id="rename-page">Rename / Move…</button>
+    <button class="btn small" id="translate-page">Translate…</button>
+    <button class="btn small" id="save-archetype">Save as Archetype…</button>
+    <button class="btn small danger" id="delete-page">Move to Trash…</button>
   </div>`;
 }
 
@@ -409,6 +483,7 @@ function renderSiteSection(): string {
       const st = serverState(S.siteId);
       return `<h3>Server</h3>
         <div class="small">${isRunning(st) ? "Running at " + esc(urlOf(st)) : "Stopped"}</div>
+        <div class="form-row"><button class="btn" id="show-qr">LAN Preview QR…</button></div>
         <div class="form-row"><label>Port</label><input id="srv-port" type="number" value="${opts.port}" /></div>
         <label><input type="checkbox" data-srv="build_drafts" ${opts.build_drafts ? "checked" : ""}/> Include drafts (--buildDrafts)</label><br/>
         <label><input type="checkbox" data-srv="build_future" ${opts.build_future ? "checked" : ""}/> Include future content (--buildFuture)</label><br/>
@@ -493,7 +568,7 @@ function renderCheckView(): string {
     <ul class="findings">${r.findings.map((f: any) => `<li class="finding">
       <span class="sev ${f.severity}">${f.severity}</span>
       <div class="body"><div class="title">${esc(f.title)}</div><div class="small">${esc(f.detail)}</div>${f.file ? `<div class="small">${esc(f.file)}</div>` : ""}</div>
-      ${f.fix ? `<button class="btn small" data-fix="${esc(f.fix)}" data-fix-file="${esc(f.file ?? "")}">Fix…</button>` : ""}
+      ${f.fix ? `<button class="btn small" data-fix="${esc(f.fix)}" data-fix-file="${esc(f.file ?? "")}" data-fix-detail="${esc(f.detail ?? "")}">Fix…</button>` : ""}
     </li>`).join("")}</ul>`;
 }
 
@@ -552,6 +627,12 @@ function renderModal(): string {
       <div class="form-row"><label>Location</label><input id="ns-parent" placeholder="/Users/you/Developer" /></div>
       <div class="form-row"><label>Template</label><select id="ns-template"><option value="starter">HugoKit Starter</option><option value="blank">Blank (hugo new site)</option></select></div>
       <div class="form-row"><label>Config format</label><select id="ns-format"><option>toml</option><option>yaml</option><option>json</option></select></div>
+      <div class="small">Starter sections</div>
+      <label><input type="checkbox" id="ns-opt-blog" checked/> Blog</label>
+      <label><input type="checkbox" id="ns-opt-projects" checked/> Projects</label>
+      <label><input type="checkbox" id="ns-opt-about" checked/> About page</label>
+      <label><input type="checkbox" id="ns-opt-theme" checked/> Theme toggle</label>
+      <label><input type="checkbox" id="ns-opt-tags" checked/> Tags &amp; categories</label><br/>
       <label><input type="checkbox" id="ns-git" checked/> Initialise Git repository</label><br/>
       <button class="btn primary" id="do-create-site">Create Site</button>
     </div></div>`;
@@ -595,6 +676,38 @@ function renderModal(): string {
       <div style="max-height:55vh;overflow:auto;margin-top:10px">
       ${S.reference.map((e) => `<div style="padding:6px 0;border-bottom:1px solid var(--border)"><b>${esc(e.name)}</b> <span class="pill">${esc(e.category)}</span><div class="small">${esc(e.summary)}</div></div>`).join("")}
       </div><button class="btn" data-close-modal="1">Close</button></div></div>`;
+  }
+  if (m.kind === "batch") {
+    return `<div class="modal-backdrop" data-close-modal="1"><div class="modal"><h3>Batch Edit (${S.checked.size} pages)</h3>
+      <div class="small">A full diff preview is written to Site › History before anything changes.</div>
+      <div class="form-row"><label>Draft state</label><select id="be-draft"><option value="keep">Keep as is</option><option value="draft">Mark as draft</option><option value="publish">Publish (not draft)</option></select></div>
+      <div class="form-row"><label>Add tags</label><input id="be-add-tags" placeholder="comma, separated" /></div>
+      <div class="form-row"><label>Remove tags</label><input id="be-remove-tags" placeholder="comma, separated" /></div>
+      <button class="btn primary" id="apply-batch-edit">Apply to ${S.checked.size} pages</button>
+      <button class="btn" data-close-modal="1">Cancel</button></div></div>`;
+  }
+  if (m.kind === "qr") {
+    const q = m.data;
+    const hint = q.bind_all
+      ? (q.lan_url ? "Scan on a phone or tablet on the same Wi-Fi network:" : "Bound to 0.0.0.0 but no LAN address was found. Join a Wi-Fi network and try again.")
+      : "The server is listening on localhost only. Enable “Preview on this network (--bind 0.0.0.0)” in Server options, then start the server to get a LAN URL.";
+    return `<div class="modal-backdrop" data-close-modal="1"><div class="modal" style="width:min(560px,96vw)"><h3>LAN Preview QR</h3>
+      <div class="small">${esc(hint)}</div>
+      <div style="display:flex;gap:18px;align-items:center;margin:14px 0"><div style="width:220px;height:220px;flex:none;background:#fff;border-radius:8px;padding:6px">${q.svg}</div>
+      <div><div><b>${esc(q.qr_target)}</b></div><div class="small">Local: ${esc(q.url)}</div>${q.lan_url ? `<div class="small">LAN: ${esc(q.lan_url)}</div>` : ""}<div class="small">Port ${esc(String(q.port))}</div></div></div>
+      <button class="btn" data-close-modal="1">Close</button></div></div>`;
+  }
+  if (m.kind === "site-menu") {
+    const rec = S.sites.find((x) => x.record.id === m.data?.id)?.record;
+    if (!rec) return "";
+    return `<div class="modal-backdrop" data-close-modal="1"><div class="modal"><h3>${esc(rec.emoji ?? "")} ${esc(rec.name)}</h3>
+      <div class="small">${esc(rec.path)}</div><div class="hr"></div>
+      <button class="btn" data-site-action="pin">${rec.pinned ? "Unpin" : "Pin to top"}</button>
+      <button class="btn" data-site-action="group">Set Group…${rec.group ? ` (${esc(rec.group)})` : ""}</button>
+      <button class="btn" data-site-action="emoji">Set Emoji…${rec.emoji ? ` (${esc(rec.emoji)})` : ""}</button>
+      <button class="btn" data-site-action="archive">${rec.archived ? "Restore from Archive" : "Archive"}</button>
+      <button class="btn danger" data-site-action="remove">Remove from List…</button>
+      <div class="hr"></div><button class="btn" data-close-modal="1">Close</button></div></div>`;
   }
   if (m.kind === "crash") {
     return `<div class="modal-backdrop"><div class="modal" style="width:min(760px,96vw)"><h3>Previous session ended unexpectedly</h3>
@@ -688,7 +801,7 @@ function bind() {
     const input = $("#page-search") as HTMLInputElement | null;
     if (input) { input.focus(); input.setSelectionRange(val.length, val.length); }
   });
-  on("[data-page]", "click", async (e) => { const p = S.pages.find((x) => x.path === (e.currentTarget as HTMLElement).dataset.page); if (p) await openPage(p); });
+  on("[data-page]", "click", async (e) => { if ((e.target as HTMLElement).closest("input,button")) return; const p = S.pages.find((x) => x.path === (e.currentTarget as HTMLElement).dataset.page); if (p) await openPage(p); });
   on("#new-page", "click", createPage);
   on("#save-page", "click", savePage);
   on("[data-mode]", "click", (e) => { S.editorMode = (e.currentTarget as HTMLElement).dataset.mode as any; render(); });
@@ -785,7 +898,9 @@ function bind() {
   on("#do-import-git", "click", async () => { await call("import_git_site", { url: ($("#import-url") as HTMLInputElement).value, parent: ($("#import-parent") as HTMLInputElement).value }); closeModal(); await refreshSites(); render(); });
   on("#do-create-site", "click", async () => {
     const starter = ($("#ns-template") as HTMLSelectElement).value === "starter";
-    await call("create_site", { parent: ($("#ns-parent") as HTMLInputElement).value, name: ($("#ns-name") as HTMLInputElement).value, starter, configFormat: ($("#ns-format") as HTMLSelectElement).value, gitInit: ($("#ns-git") as HTMLInputElement).checked });
+    const opt = (id: string) => !!($(id) as HTMLInputElement | null)?.checked;
+    const starterOptions = { blog: opt("#ns-opt-blog"), projects: opt("#ns-opt-projects"), about: opt("#ns-opt-about"), theme_toggle: opt("#ns-opt-theme"), tags: opt("#ns-opt-tags") };
+    await call("create_site", { parent: ($("#ns-parent") as HTMLInputElement).value, name: ($("#ns-name") as HTMLInputElement).value, starter, configFormat: ($("#ns-format") as HTMLSelectElement).value, gitInit: ($("#ns-git") as HTMLInputElement).checked, starterOptions });
     closeModal(); await refreshSites(); const added = S.sites[S.sites.length - 1]; if (added) await selectSite(added.record.id);
   });
   on("#tgt-kind", "change", (e) => { const v = (e.target as HTMLSelectElement).value; ($("#tgt-host")!).style.display = v === "host" ? "" : "none"; ($("#tgt-gh")!).style.display = v === "github" ? "" : "none"; });
@@ -800,7 +915,8 @@ function bind() {
   on("[data-fix]", "click", async (e) => {
     const fixId = (e.currentTarget as HTMLElement).dataset.fix!;
     const file = (e.currentTarget as HTMLElement).dataset.fixFile || null;
-    const ctx = { base_url: S.targets[0]?.kind?.Host?.public_url ?? S.targets[0]?.kind?.GitHubPages?.base_url ?? null, file, line: null, detail: null };
+    const detail = (e.currentTarget as HTMLElement).dataset.fixDetail || null;
+    const ctx = { base_url: S.targets[0]?.kind?.Host?.public_url ?? S.targets[0]?.kind?.GitHubPages?.base_url ?? null, file, line: null, detail };
     S.fixPreview = await call("fix_preview_cmd", { siteId: S.siteId, fixId, ctx });
     S.fixPreview._ctx = ctx;
     openModal("fix");
@@ -810,14 +926,157 @@ function bind() {
   on("#clear-logs", "click", async () => { await call("clear_logs"); await refreshLogs(); renderLogDrawer(); });
   on("#export-logs", "click", async () => { const text = await call("export_logs", { errorsOnly: S.logsErrorsOnly }); await navigator.clipboard?.writeText(text); toast("Log copied"); });
   on("#refresh-media", "click", async () => { await loadMedia(); render(); });
-  on("[data-rename-media]", "click", async (e) => { const from = (e.currentTarget as HTMLElement).dataset.renameMedia!; const name = prompt("New name", from.split("/").pop()); if (name) { await call("rename_media_cmd", { siteId: S.siteId, from, newName: name }); await loadMedia(); render(); } });
+  on("#new-album", "click", async () => { const name = prompt("Album name"); if (!name) return; const rel = await call("new_album_cmd", { siteId: S.siteId, name }); toast(`Album created: ${rel}`); await loadPages(); await loadMedia(); render(); });
+  on("[data-media]", "click", (e) => { if ((e.target as HTMLElement).closest("button")) return; const p = (e.currentTarget as HTMLElement).dataset.media!; S.selectedMedia = S.media.find((m: any) => m.path === p) ?? null; render(); });
+  on("[data-rename-media]", "click", (e) => renameMedia((e.currentTarget as HTMLElement).dataset.renameMedia!));
+  on("[data-ql-media]", "click", (e) => quickLookMedia((e.currentTarget as HTMLElement).dataset.qlMedia!));
+  on("[data-trash-media]", "click", (e) => trashMedia((e.currentTarget as HTMLElement).dataset.trashMedia!));
+  on("#page-sort", "change", (e) => { S.sortMode = (e.currentTarget as HTMLSelectElement).value as any; render(); });
+  on(".page-check", "change", (e) => {
+    const el = e.target as HTMLInputElement;
+    const path = el.dataset.check!;
+    if (el.checked) S.checked.add(path); else S.checked.delete(path);
+    render();
+  });
+  on("[data-move-page]", "click", async (e) => {
+    e.stopPropagation();
+    const el = e.currentTarget as HTMLElement;
+    const path = el.dataset.path!;
+    const dir = el.dataset.movePage === "up" ? -1 : 1;
+    const list = filteredPages().map((p) => p.path);
+    const idx = list.indexOf(path);
+    const target = idx + dir;
+    if (target < 0 || target >= list.length) return;
+    [list[idx], list[target]] = [list[target], list[idx]];
+    const page = S.pages.find((p) => p.path === path);
+    const section = page?.section ?? "";
+    await call("custom_order_cmd", { siteId: S.siteId, section, ordered: list });
+    await loadPages();
+    if (S.selected) { const p = S.pages.find((x) => x.path === S.selected!.path); if (p) S.selected = p; }
+    render();
+  });
+  on("#clear-checked", "click", () => { S.checked.clear(); render(); });
+  on("#batch-edit", "click", () => openModal("batch"));
+  on("#apply-batch-edit", "click", async () => {
+    const mode = ($("#be-draft") as HTMLSelectElement).value;
+    const draft = mode === "keep" ? null : mode === "draft";
+    const split = (v: string) => v.split(",").map((x) => x.trim()).filter(Boolean);
+    const add = split(($("#be-add-tags") as HTMLInputElement).value);
+    const remove = split(($("#be-remove-tags") as HTMLInputElement).value);
+    const paths = Array.from(S.checked);
+    await call("batch_edit_cmd", { siteId: S.siteId, paths, draft, addTags: add, removeTags: remove });
+    S.checked.clear(); S.modal = null; toast(`Updated ${paths.length} page(s)`); await loadPages(); render();
+  });
+  on("#rename-page", "click", async () => {
+    if (!S.selected) return;
+    const newPath = prompt("New path (relative to the site)", S.selected.path);
+    if (!newPath || newPath === S.selected.path) return;
+    const res = await call("rename_page", { siteId: S.siteId, path: S.selected.path, newPath, addAlias: true });
+    const linked = res?.linked_from?.length ?? 0;
+    toast(linked ? `Renamed — old URL kept as alias; ${linked} page(s) link here` : "Renamed — old URL kept as alias");
+    S.selected = null; await loadPages(); render();
+  });
+  on("#copy-page", "click", async () => { if (!S.selected) return; const np = await call("copy_page_cmd", { siteId: S.siteId, path: S.selected.path }); toast(`Duplicated to ${np.split("/").pop()}`); await loadPages(); const p = S.pages.find((x) => x.path === np); if (p) await openPage(p); else render(); });
+  on("#translate-page", "click", async () => { if (!S.selected) return; const lang = prompt("Target language code (e.g. fr, de, pt-br)", "fr"); if (!lang) return; const np = await call("translate_page_cmd", { siteId: S.siteId, path: S.selected.path, lang }); toast(`Created ${np.split("/").pop()}`); await loadPages(); const p = S.pages.find((x) => x.path === np); if (p) await openPage(p); else render(); });
+  on("#save-archetype", "click", async () => { if (!S.selected) return; const name = prompt("Archetype name (letters, digits, dashes)", "post"); if (!name) return; const rel = await call("save_archetype_cmd", { siteId: S.siteId, path: S.selected.path, name }); toast(`Saved ${rel}`); });
+  on("#delete-page", "click", async () => { if (!S.selected) return; if (!confirm(`Move ${S.selected.path} to the Trash?`)) return; await call("delete_page", { siteId: S.siteId, path: S.selected.path }); S.selected = null; S.pageText = ""; await loadPages(); render(); });
+  on("#toggle-find", "click", () => { S.showFind = !S.showFind; render(); if (S.showFind) ($("#find-input") as HTMLInputElement)?.focus(); });
+  on("#find-close", "click", () => { S.showFind = false; render(); });
+  on("#find-input", "input", (e) => { S.findQuery = (e.target as HTMLInputElement).value; });
+  on("#replace-input", "input", (e) => { S.replaceQuery = (e.target as HTMLInputElement).value; });
+  on("#find-next", "click", findNextInPage);
+  on("#replace-all", "click", () => replaceAllInPage());
+  on("#show-qr", "click", async () => { const info = await call("server_qr_cmd", { siteId: S.siteId }); openModal("qr", info); });
+  on("[data-site-menu]", "click", (e) => { e.stopPropagation(); const id = (e.currentTarget as HTMLElement).dataset.siteMenu!; openModal("site-menu", { id }); });
+  on("[data-site-action]", "click", async (e) => { await siteMenuAction((e.currentTarget as HTMLElement).dataset.siteAction!); });
   const refInput = $("#ref-search") as HTMLInputElement | null;
   if (refInput) refInput.addEventListener("input", async (ev) => { S.referenceQuery = (ev.target as HTMLInputElement).value; S.reference = await call("reference_search", { query: S.referenceQuery }); render(); });
 }
 
+async function siteMenuAction(action: string) {
+  const id = S.modal?.data?.id;
+  if (!id) return;
+  const rec = S.sites.find((x) => x.record.id === id)?.record;
+  if (!rec) return;
+  if (action === "pin") await call("update_site_record", { id, pinned: !rec.pinned });
+  else if (action === "group") { const g = prompt("Group name (leave empty to clear)", rec.group ?? ""); if (g === null) return; await call("update_site_record", { id, group: g }); }
+  else if (action === "emoji") { const em = prompt("Emoji (leave empty to clear)", rec.emoji ?? ""); if (em === null) return; await call("update_site_record", { id, emoji: em }); }
+  else if (action === "archive") await call("update_site_record", { id, archived: !rec.archived });
+  else if (action === "remove") {
+    if (!confirm(`Remove ${rec.name} from HugoKit RS? The files on disk are not touched.`)) return;
+    await call("remove_site", { id });
+    if (S.siteId === id) { S.siteId = null; S.selected = null; S.pages = []; }
+  }
+  S.modal = null;
+  await refreshSites();
+  render();
+}
+
+function findNextInPage() {
+  const ta = $("#page-editor") as HTMLTextAreaElement | null;
+  if (!ta || !S.findQuery) return;
+  let idx = ta.value.indexOf(S.findQuery, ta.selectionEnd);
+  if (idx === -1) idx = ta.value.indexOf(S.findQuery);
+  if (idx === -1) { toast("No matches"); return; }
+  ta.focus();
+  ta.setSelectionRange(idx, idx + S.findQuery.length);
+}
+function replaceAllInPage() {
+  const ta = $("#page-editor") as HTMLTextAreaElement | null;
+  if (!ta || !S.findQuery) return;
+  const parts = ta.value.split(S.findQuery);
+  const count = parts.length - 1;
+  if (!count) { toast("No matches"); return; }
+  S.pageText = parts.join(S.replaceQuery);
+  S.pageDirty = true;
+  toast(`Replaced ${count} occurrence(s)`);
+  render();
+}
+function surroundSelection(ta: HTMLTextAreaElement, before: string, after: string, placeholder: string) {
+  const start = ta.selectionStart, end = ta.selectionEnd;
+  const selected = ta.value.slice(start, end) || placeholder;
+  ta.setRangeText(before + selected + after, start, end, "end");
+  const selStart = start + before.length;
+  ta.setSelectionRange(selStart, selStart + selected.length);
+  S.pageText = ta.value; S.pageDirty = true;
+}
+function insertLink(ta: HTMLTextAreaElement) {
+  const start = ta.selectionStart, end = ta.selectionEnd;
+  const text = ta.value.slice(start, end) || "link text";
+  const snippet = `[${text}](https://)`;
+  ta.setRangeText(snippet, start, end, "end");
+  const urlStart = start + text.length + 3;
+  ta.setSelectionRange(urlStart, urlStart + 8);
+  S.pageText = ta.value; S.pageDirty = true;
+}
+function prefixLines(ta: HTMLTextAreaElement, prefix: string) {
+  const start = ta.selectionStart, end = ta.selectionEnd;
+  const lineStart = ta.value.lastIndexOf("\n", start - 1) + 1;
+  let lineEnd = ta.value.indexOf("\n", end);
+  if (lineEnd === -1) lineEnd = ta.value.length;
+  const block = ta.value.slice(lineStart, lineEnd);
+  const lines = block.split("\n");
+  const all = lines.every((l) => l.startsWith(prefix));
+  const next = lines.map((l) => (all ? l.slice(prefix.length) : prefix + l)).join("\n");
+  ta.setRangeText(next, lineStart, lineEnd, "end");
+  S.pageText = ta.value; S.pageDirty = true;
+}
+
 function attachEditorKeys() {
   const ta = $("#page-editor") as HTMLTextAreaElement | null;
-  if (ta) ta.addEventListener("input", () => { S.pageText = ta.value; S.pageDirty = true; });
+  if (!ta) return;
+  ta.addEventListener("input", () => { S.pageText = ta.value; S.pageDirty = true; });
+  ta.addEventListener("keydown", (e) => {
+    const meta = e.metaKey;
+    const k = e.key.toLowerCase();
+    if (meta && !e.altKey && !e.shiftKey && k === "b") { e.preventDefault(); surroundSelection(ta, "**", "**", "bold text"); }
+    else if (meta && !e.altKey && !e.shiftKey && k === "i") { e.preventDefault(); surroundSelection(ta, "*", "*", "italic text"); }
+    else if (meta && !e.altKey && !e.shiftKey && k === "k") { e.preventDefault(); insertLink(ta); }
+    else if (meta && e.ctrlKey && k === "h") { e.preventDefault(); prefixLines(ta, "## "); }
+    else if (meta && e.shiftKey && k === "l") { e.preventDefault(); prefixLines(ta, "- "); }
+    else if (meta && !e.altKey && k === "f") { e.preventDefault(); S.showFind = true; render(); ($("#find-input") as HTMLInputElement)?.focus(); }
+    else if (meta && e.altKey && k === "f") { e.preventDefault(); S.showFind = true; render(); ($("#replace-input") as HTMLInputElement)?.focus(); }
+  });
 }
 
 function openModal(kind: string, data?: any) { S.modal = { kind, data }; render(); }
@@ -864,6 +1123,18 @@ const _renderModal = renderModal;
 
 function onKey(e: KeyboardEvent) {
   const meta = e.metaKey;
+  if (S.tab === "media" && S.selectedMedia && !S.modal) {
+    const tag = (document.activeElement?.tagName ?? "").toLowerCase();
+    if (tag !== "input" && tag !== "textarea") {
+      if (e.key === "ArrowRight") { e.preventDefault(); moveMediaSelection(1); return; }
+      if (e.key === "ArrowLeft") { e.preventDefault(); moveMediaSelection(-1); return; }
+      if (e.key === "ArrowDown") { e.preventDefault(); moveMediaSelection(4); return; }
+      if (e.key === "ArrowUp") { e.preventDefault(); moveMediaSelection(-4); return; }
+      if (e.key === " ") { e.preventDefault(); quickLookMedia(S.selectedMedia.path); return; }
+      if (e.key === "Enter") { e.preventDefault(); renameMedia(S.selectedMedia.path); return; }
+      if (meta && e.key === "Backspace") { e.preventDefault(); trashMedia(S.selectedMedia.path); return; }
+    }
+  }
   if (meta && e.key === "1") { e.preventDefault(); S.tab = "pages"; render(); }
   else if (meta && e.key === "2") { e.preventDefault(); S.tab = "media"; loadMedia().then(render); }
   else if (meta && e.key === "3") { e.preventDefault(); S.tab = "site"; render(); }
@@ -884,7 +1155,12 @@ function onKey(e: KeyboardEvent) {
   else if (meta && e.altKey && e.key.toLowerCase() === "i") { e.preventDefault(); S.showInspector = !S.showInspector; render(); }
   else if (meta && e.altKey && e.key === "0") { e.preventDefault(); call("reference_search", { query: S.referenceQuery }).then((r) => { S.reference = r; openModal("reference"); }); }
   else if (meta && e.key === ",") { e.preventDefault(); openModal("settings"); }
-  else if (meta && e.key === "f" && S.tab === "pages" && !S.selected) { e.preventDefault(); ($("#page-search") as HTMLInputElement)?.focus(); }
+  else if (meta && e.altKey && e.key.toLowerCase() === "f" && S.tab === "pages" && S.selected) { e.preventDefault(); S.showFind = true; render(); ($("#replace-input") as HTMLInputElement)?.focus(); }
+  else if (meta && e.key.toLowerCase() === "f" && S.tab === "pages") {
+    e.preventDefault();
+    if (S.selected) { S.showFind = true; render(); ($("#find-input") as HTMLInputElement)?.focus(); }
+    else ($("#page-search") as HTMLInputElement)?.focus();
+  }
   else if (e.key === "Escape" && S.modal) closeModal();
 }
 

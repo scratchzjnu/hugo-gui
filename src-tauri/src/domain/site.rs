@@ -193,6 +193,17 @@ pub fn create_site(
     template: &SiteTemplate,
     git_init: bool,
 ) -> Result<PathBuf> {
+    create_site_with_options(name, parent, template, git_init, &crate::domain::starter::StarterOptions::default())
+}
+
+/// Like [`create_site`] but lets the Starter sections (blog/projects/about/theme toggle/tags) be toggled.
+pub fn create_site_with_options(
+    name: &str,
+    parent: &Path,
+    template: &SiteTemplate,
+    git_init: bool,
+    starter_options: &crate::domain::starter::StarterOptions,
+) -> Result<PathBuf> {
     if name.is_empty() || name.contains('/') || name.contains('\\') {
         return Err(AppError::Invalid("invalid site name".into()));
     }
@@ -223,7 +234,7 @@ pub fn create_site(
         format!("---\ntitle: \"{name}\"\n---\n\nWelcome to your new Hugo site.\n"),
     )?;
     if matches!(template, SiteTemplate::HugoKitStarter) {
-        write_starter_files(&staged_site, name)?;
+        write_starter_files_with(&staged_site, name, starter_options)?;
     }
     if git_init {
         let out = Command::new("git").args(["init", "-q"]).current_dir(&staged_site).output()?;
@@ -238,23 +249,35 @@ pub fn create_site(
     Ok(target)
 }
 
-fn write_starter_files(site: &Path, name: &str) -> Result<()> {
-    let layouts = site.join("layouts");
-    let static_dir = site.join("static");
-    fs::create_dir_all(layouts.join("_default"))?;
-    fs::create_dir_all(layouts.join("partials"))?;
-    fs::create_dir_all(static_dir.join("css"))?;
-    fs::write(
-        layouts.join("index.html"),
-        format!("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{{ .Site.Title }}</title><link rel=\"stylesheet\" href=\"/css/style.css\"></head><body><main><h1>{name}</h1>{{ .Content }}</main></body></html>\n"),
-    )?;
-    fs::write(
-        layouts.join("_default/single.html"),
-        "<!doctype html><html><head><title>{{ .Title }}</title></head><body>{{ .Content }}</body></html>\n",
-    )?;
-    fs::write(static_dir.join("css/style.css"), "body{font-family:system-ui;margin:2rem auto;max-width:48rem}\n")?;
-    fs::write(static_dir.join("robots.txt"), "User-agent: *\nAllow: /\n")?;
+/// Lay down the embedded HugoKit Starter: config, layouts (baseof/single/list/index/404/archives +
+/// head/seo/header/footer/search partials), static assets (CSS with dark mode, JS theme toggle and
+/// Cmd+K search), JSON search index, llms.txt, robots.txt and optional sections.
+fn write_starter_files_with(site: &Path, name: &str, opts: &crate::domain::starter::StarterOptions) -> Result<()> {
+    use crate::domain::starter;
+    for (rel, body) in starter::FILES {
+        let path = site.join(rel);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&path, body)?;
+    }
+    fs::write(site.join("hugo.toml"), starter::render_config(name, opts))?;
+    if opts.about {
+        let (rel, body) = starter::ABOUT_FILE;
+        let path = site.join(rel);
+        if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
+        fs::write(path, body)?;
+    }
+    for (rel, body) in starter::optional_sections(opts) {
+        let path = site.join(rel);
+        if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
+        fs::write(path, body)?;
+    }
+    let content_dir = site.join("content");
+    fs::create_dir_all(&content_dir)?;
+    fs::write(content_dir.join("_index.md"), starter::home_content(name))?;
     let _ = fs::create_dir_all(site.join("archetypes"));
+    let _ = fs::write(site.join("archetypes/default.md"), "+++\ntitle = \"{{ replace .File.ContentBaseName \"-\" \" \" | title }}\"\ndate = {{ .Date }}\ndraft = true\n+++\n");
     Ok(())
 }
 

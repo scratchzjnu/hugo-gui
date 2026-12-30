@@ -1,0 +1,79 @@
+:root {
+  --accent: #e4572e;
+  --bg: #ffffff;
+  --fg: #1c1c1e;
+  --muted: #6b7280;
+  --card: #f6f6f7;
+  --border: #e5e7eb;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="auto"] {
+    --bg: #111214;
+    --fg: #f2f2f4;
+    --muted: #9ca3af;
+    --card: #1b1d21;
+    --border: #2c2f36;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111214;
+  --fg: #f2f2f4;
+  --muted: #9ca3af;
+  --card: #1b1d21;
+  --border: #2c2f36;
+}
+* { box-sizing: border-box; }
+html { color-scheme: light dark; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 17px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+}
+.container { max-width: 720px; margin: 0 auto; padding: 0 20px; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.site-header { border-bottom: 1px solid var(--border); }
+.header-inner { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; }
+.brand { font-weight: 700; color: var(--fg); font-size: 1.05rem; }
+.nav { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 0.92rem; }
+.nav a { color: var(--muted); }
+.nav a:hover { color: var(--fg); }
+.icon-btn { background: var(--card); color: var(--fg); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 0.85rem; cursor: pointer; }
+.icon-btn:hover { border-color: var(--accent); }
+main.container { padding-top: 32px; padding-bottom: 56px; min-height: 60vh; }
+.hero h1 { font-size: 2rem; margin: 0 0 8px; }
+.lead { color: var(--muted); margin: 0 0 32px; }
+.post-list { list-style: none; padding: 0; margin: 0; }
+.post-card { padding: 18px 0; border-bottom: 1px solid var(--border); }
+.post-card h3 { margin: 0 0 4px; font-size: 1.12rem; }
+.post-card h3 a { color: var(--fg); }
+.post-card p { margin: 4px 0; }
+.meta { color: var(--muted); font-size: 0.86rem; margin: 0 0 8px; }
+.tags { margin-left: 8px; }
+.tag { margin-right: 6px; }
+.content h2 { margin-top: 32px; }
+.content img, .content video { max-width: 100%; height: auto; border-radius: 8px; }
+.cover { width: 100%; height: auto; border-radius: 10px; margin: 12px 0 20px; }
+.content pre { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 14px; overflow-x: auto; font-size: 0.88rem; }
+.content code { background: var(--card); border-radius: 4px; padding: 1px 5px; font-size: 0.9em; }
+.content pre code { background: none; padding: 0; }
+.content blockquote { border-left: 3px solid var(--accent); margin: 16px 0; padding: 4px 16px; color: var(--muted); }
+.content table { border-collapse: collapse; width: 100%; }
+.content th, .content td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
+.archive-year h2 { margin: 28px 0 8px; font-size: 1.05rem; color: var(--muted); }
+.archive-year ul { list-style: none; padding: 0; }
+.archive-year li { padding: 4px 0; }
+.not-found { text-align: center; padding: 60px 0; }
+.not-found .big { font-size: 64px; font-weight: 800; color: var(--accent); margin: 0; line-height: 1; }
+.site-footer { border-top: 1px solid var(--border); color: var(--muted); font-size: 0.85rem; }
+.footer-inner { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-top: 18px; padding-bottom: 24px; }
+.search-overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; z-index: 50; }
+.search-overlay[hidden] { display: none; }
+.search-box { width: min(560px, 92vw); background: var(--bg); border: 1px solid var(--border); border-radius: 12px; padding: 12px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3); }
+#search-input { width: 100%; font: inherit; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--fg); }
+.search-results { list-style: none; margin: 8px 0 0; padding: 0; max-height: 46vh; overflow-y: auto; }
+.search-results li { padding: 8px 10px; border-radius: 8px; }
+.search-results li.active, .search-results li:hover { background: var(--card); }
+.search-results .s-summary { color: var(--muted); font-size: 0.84rem; }
+.search-hint { color: var(--muted); font-size: 0.78rem; margin-top: 8px; }

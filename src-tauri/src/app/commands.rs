@@ -116,13 +116,14 @@ pub fn rescan_folders(state: St<'_>) -> Result<Value, String> {
 }
 
 #[tauri::command]
-pub fn create_site(parent: String, name: String, starter: bool, config_format: Option<String>, git_init: bool, state: St<'_>) -> Result<Value, String> {
+pub fn create_site(parent: String, name: String, starter: bool, config_format: Option<String>, git_init: bool, starter_options: Option<crate::domain::starter::StarterOptions>, state: St<'_>) -> Result<Value, String> {
     let template = if starter {
         SiteTemplate::HugoKitStarter
     } else {
         SiteTemplate::Blank { config_format: config_format.unwrap_or_else(|| "toml".into()) }
     };
-    let path = site::create_site(&name, Path::new(&parent), &template, git_init).map_err(err)?;
+    let starter_options = starter_options.unwrap_or_default();
+    let path = site::create_site_with_options(&name, Path::new(&parent), &template, git_init, &starter_options).map_err(err)?;
     state.registry.lock().map_err(err)?.add_site(&path).map_err(err)?;
     Ok(json!({ "path": path }))
 }
@@ -197,9 +198,27 @@ pub fn get_site_settings(state: St<'_>, site_id: String) -> SiteSettings {
 }
 
 #[tauri::command]
-pub fn set_server_options(state: St<'_>, site_id: String, options: ServerOptions) -> Result<(), String> {
-    state.update_site_settings(&site_id, |s| s.server = options);
+pub async fn set_server_options(state: St<'_>, site_id: String, options: ServerOptions) -> Result<(), String> {
+    state.update_site_settings(&site_id, |s| s.server = options.clone());
+    // Changing port/flags while the server runs restarts it with the new options.
+    if matches!(state.servers.state(&site_id).await, ServerState::Running { .. }) {
+        let root = state.site_root(&site_id).ok_or("site not found")?;
+        let _ = state.servers.stop(&site_id).await;
+        let _ = state.servers.start(&site_id, &root, options).await;
+    }
     Ok(())
+}
+
+/// Called by the UI poll loop: drains sites whose managed server exited on its own and raises the
+/// "server stopped unexpectedly" notification for each one that is still opted in.
+#[tauri::command]
+pub fn poll_server_notifications(state: St<'_>) -> Vec<String> {
+    let exited = state.servers.take_unexpected_exits();
+    for id in &exited {
+        let name = site_display_name(&state, id);
+        platform::notify_event(&state, NotifyEvent::ServerStoppedUnexpectedly, "HugoKit RS", &format!("{name}: hugo server stopped unexpectedly"));
+    }
+    exited
 }
 
 #[tauri::command]
@@ -984,4 +1003,72 @@ pub fn ui_heartbeat(info: String) {
         let _ = fs::create_dir_all(dir);
     }
     let _ = fs::write(path, format!("{}\n{info}\n", chrono::Utc::now().to_rfc3339()));
+}
+
+// ---------- Page actions: copy / translate / archetype / album ----------
+
+#[tauri::command]
+pub fn copy_page_cmd(state: St<'_>, site_id: String, path: String) -> Result<String, String> {
+    let root = state.site_root(&site_id).ok_or("site not found")?;
+    pages::copy_page(&root, &path).map_err(err)
+}
+
+#[tauri::command]
+pub fn translate_page_cmd(state: St<'_>, site_id: String, path: String, lang: String) -> Result<String, String> {
+    let root = state.site_root(&site_id).ok_or("site not found")?;
+    pages::translate_page(&root, &path, &lang).map_err(err)
+}
+
+#[tauri::command]
+pub fn save_archetype_cmd(state: St<'_>, site_id: String, path: String, name: String) -> Result<String, String> {
+    let root = state.site_root(&site_id).ok_or("site not found")?;
+    pages::save_as_archetype(&root, &path, &name).map_err(err)
+}
+
+#[tauri::command]
+pub fn new_album_cmd(state: St<'_>, site_id: String, name: String) -> Result<String, String> {
+    let root = state.site_root(&site_id).ok_or("site not found")?;
+    pages::new_album(&root, &name).map_err(err)
+}
+
+// ---------- LAN preview QR ----------
+
+/// Returns both the loopback URL and, when the server is bound to 0.0.0.0, the LAN URL with an
+/// inline SVG QR code so a phone on the same network can open the preview.
+#[tauri::command]
+pub async fn server_qr_cmd(state: St<'_>, site_id: String) -> Result<Value, String> {
+    let settings = state.site_settings(&site_id);
+    let current = state.servers.state(&site_id).await;
+    let (port, url) = match &current {
+        ServerState::Running { port, url, .. } => (*port, url.clone()),
+        ServerState::ObservingExternal { port, .. } => (*port, format!("http://localhost:{port}/")),
+        _ => (settings.server.port, format!("http://localhost:{}/", settings.server.port)),
+    };
+    let lan_ip = if settings.server.bind_all { crate::app::qr::lan_ip() } else { None };
+    let lan_url = lan_ip.as_ref().map(|ip| format!("http://{ip}:{port}/"));
+    let target = lan_url.clone().unwrap_or_else(|| url.clone());
+    let svg = crate::app::qr::qr_svg(&target).map_err(err)?;
+    Ok(json!({
+        "port": port,
+        "url": url,
+        "bind_all": settings.server.bind_all,
+        "lan_url": lan_url,
+        "qr_target": target,
+        "svg": svg,
+    }))
+}
+
+/// Open a media file in macOS Quick Look (`qlmanage -p`), matching Space in HugoKit's media grid.
+#[tauri::command]
+pub fn quick_look_media(state: St<'_>, site_id: String, path: String) -> Result<(), String> {
+    let root = state.site_root(&site_id).ok_or("site not found")?;
+    let full = crate::domain::paths::safe_join(&root, Path::new(&path)).map_err(err)?;
+    if !full.exists() { return Err(format!("{path} not found")); }
+    SysCommand::new("/usr/bin/qlmanage")
+        .args(["-p", full.to_str().unwrap_or("")])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(err)?;
+    Ok(())
 }

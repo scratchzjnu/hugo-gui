@@ -23,7 +23,30 @@ fn creates_starter_site_that_hugo_builds() {
     let hugo = detect_hugo().unwrap();
     let out = Command::new(&hugo.path).current_dir(&site).args(["--gc", "--minify"]).output().unwrap();
     assert!(out.status.success(), "hugo failed: {}", String::from_utf8_lossy(&out.stderr));
-    assert!(site.join("public/index.html").exists());
+    // Every part of the Starter must make it into the built site.
+    for rel in [
+        "public/index.html",
+        "public/index.json",
+        "public/llms.txt",
+        "public/robots.txt",
+        "public/sitemap.xml",
+        "public/404.html",
+        "public/archives/index.html",
+        "public/colophon/index.html",
+        "public/about/index.html",
+        "public/css/style.css",
+        "public/js/app.js",
+        "public/favicon.svg",
+    ] {
+        assert!(site.join(rel).exists(), "starter build missing {rel}");
+    }
+    let home = std::fs::read_to_string(site.join("public/index.html")).unwrap();
+    assert!(home.contains("search-input") && home.contains("theme-toggle"), "home is missing search / theme toggle");
+    let json = std::fs::read_to_string(site.join("public/index.json")).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&json).expect("index.json must be valid JSON");
+    assert!(parsed.as_array().map(|a| !a.is_empty()).unwrap_or(false));
+    let llms = std::fs::read_to_string(site.join("public/llms.txt")).unwrap();
+    assert!(llms.contains("starter-demo"), "llms.txt should carry the site name");
 }
 
 #[test]

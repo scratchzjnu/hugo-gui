@@ -1,0 +1,9 @@
+# {{ site.Title }}
+{{ with site.Params.description }}
+> {{ . }}
+{{ end }}
+This file lists the canonical pages of the site for language models.
+{{ range site.RegularPages }}
+## [{{ .Title }}]({{ .Permalink }})
+{{ .Summary | plainify | truncate 200 }}
+{{ end }}

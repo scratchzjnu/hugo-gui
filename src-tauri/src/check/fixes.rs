@@ -214,6 +214,25 @@ fn plan_fix(site_root: &Path, fix_id: &str, ctx: &FixContext) -> Result<Vec<(Pat
                 changes.push((PathBuf::from(&rel), text, after));
             }
         }
+        "remove-missing-asset" => {
+            let detail = ctx.detail.as_deref().ok_or_else(|| AppError::Invalid("missing asset path unknown".into()))?;
+            let asset = detail.split(" — ").next().unwrap_or(detail).trim().to_string();
+            let pat = format!(
+                r#"(?is)<(?:link|script|img)\b[^>]*(?:href|src)\s*=\s*"[^"]*{}[^"]*"[^>]*>(?:\s*</script>)?"#,
+                regex::escape(&asset)
+            );
+            let re = Regex::new(&pat).map_err(|e| AppError::Invalid(e.to_string()))?;
+            for (rel, text) in layout_files(site_root) {
+                if !text.contains(&asset) { continue; }
+                let after = re.replace_all(&text, "").to_string();
+                if after != text {
+                    changes.push((PathBuf::from(rel), text, after));
+                }
+            }
+            if changes.is_empty() {
+                return Err(AppError::Invalid(format!("no template tag references {asset}")));
+            }
+        }
         "submodule" => {
             let out = Command::new("git")
                 .current_dir(site_root)
@@ -294,5 +313,26 @@ mod tests {
         fs::write(dir.path().join("a.md"), "---\ndate: 31/12/2026\n---\n").unwrap();
         apply_fix(dir.path(), "date-format", &ctx).unwrap();
         assert!(fs::read_to_string(dir.path().join("a.md")).unwrap().contains("2026-12-31"));
+    }
+
+    #[test]
+    fn remove_missing_asset_strips_the_dangling_tag() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("layouts/_default")).unwrap();
+        fs::write(
+            root.join("layouts/_default/baseof.html"),
+            "<head><link rel=\"stylesheet\" href=\"/css/gone.css\"><link rel=\"stylesheet\" href=\"/css/ok.css\"></head><body><script src=\"/js/gone.js\"></script></body>",
+        ).unwrap();
+        let ctx = FixContext { detail: Some("/css/gone.css — used on 3 page(s)".into()), ..Default::default() };
+        let changes = plan_fix(root, "remove-missing-asset", &ctx).unwrap();
+        assert_eq!(changes.len(), 1);
+        let after = &changes[0].2;
+        assert!(!after.contains("gone.css"));
+        assert!(after.contains("/css/ok.css"), "other tags must be untouched: {after}");
+        let ctx_js = FixContext { detail: Some("/js/gone.js — used on 1 page(s)".into()), ..Default::default() };
+        let changes_js = plan_fix(root, "remove-missing-asset", &ctx_js).unwrap();
+        assert!(!changes_js[0].2.contains("<script src"));
+        assert!(plan_fix(root, "remove-missing-asset", &FixContext::default()).is_err());
     }
 }

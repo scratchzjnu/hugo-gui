@@ -8,14 +8,16 @@
 
 | 检查 | 命令 | 结果 |
 | --- | --- | --- |
-| 单元测试 | `cd src-tauri && cargo test --lib` | 74 passed, 0 failed |
+| 单元测试 | `cd src-tauri && cargo test --lib` | 86 passed, 0 failed |
 | 集成测试（真实 Hugo） | `cargo test --test integration` | 4 passed（探测、Starter 建站并构建、隔离 Check 评分、Server 起停 + HTTP 探活） |
 | 资源回归测试 | `cargo test --test tray_icon_decode` | 1 passed（内嵌托盘 PNG 解码为 22×22 RGBA） |
 | Lint | `cargo clippy --all-targets` | 0 warning |
 | 前端类型 | `cd ui && npx tsc --noEmit` | 通过 |
 | 前端产物 | `npm run build` | `ui/dist` 生成（JS ≈ 49.7 KB，CSS ≈ 8.4 KB） |
 
-单测分布：app 17（platform 4 / update 5 / urlscheme 5 / reference 2 / diagnostics 1）、check 6（fixes 4 / health 2）、config 6（edit 3 / theme 3）、content 11（frontmatter 4 / media 3 / pages 4）、domain 8（paths 2 / site 3 / snapshot 3）、hugo 13（command 3 / detect 3 / install 3 / log 2 / server 2）、publish 13（github 4 / manifest 4 / sftp 3 / tests 2）。
+单测分布（2026-12-30 第二轮补充后）：app 19（platform 4 / update 5 / urlscheme 5 / reference 2 / diagnostics 1 / qr 2）、check 7（fixes 5 / health 2）、config 6、content 16（frontmatter 4 / media 3 / pages 4 + op_tests 5）、domain 10（paths 2 / site 3 / snapshot 3 / starter 2）、hugo 13、publish 17（github 6 / manifest 4 / sftp 3 / tests 2）。
+
+逐条功能对照见 `docs/acceptance/PARITY.md`（F01–F12 每条目 → 代码位置 + 守护测试）。
 
 ## 2. 桌面启动与端到端冒烟
 
@@ -35,14 +37,28 @@
 
 ### 2.1 一键复验（scripts/verify.sh）
 
-`./scripts/verify.sh` 串联 clippy → cargo test → 前端 tsc/vite → release 构建 → 桌面冒烟（临时真实站点 + `hugokit-rs://start/<id>` 启动 + 端口探测 + 首页/文章页 HTTP 探活 + UI 心跳）。2026-12-30 复跑结果：
+`./scripts/verify.sh` 串联 clippy → cargo test → 前端 tsc/vite → release 构建 → 桌面冒烟（临时真实站点 + `hugokit-rs://start/<id>` 启动 + 端口探测 + 首页/文章页 HTTP 探活 + UI 心跳）。2026-12-30 第二轮复跑结果：
 
 ```
-clippy clean / cargo test 74+4+1 passed / tsc + vite build ok / release build ok
-2026-12-30T07:47:14Z  boot-ok sites=1 pages=1 targets=0 crash=none dom=2413 selected=verify000001
+clippy clean / cargo test 86+4+1 passed / tsc + vite build ok / release build ok
+2026-12-30T08:01:19Z  boot-ok sites=1 pages=1 targets=0 crash=none dom=3224 selected=verify000001
 hugo server port: 1313
-home http=200  post http=200  home lists post: ok  post body rendered: ok
+home http=200  post http=200  post body rendered: ok
+ALL GREEN
 ```
+
+### 2.2 第二轮补齐与新增验证（相对首轮验收）
+
+| 项 | 内容 | 验证 |
+| --- | --- | --- |
+| F01/F02 Starter 全量模板 | `src-tauri/starter/**` 内嵌：baseof/head/seo/header/footer/search partial、single/list/index/404/archives、index.json 搜索索引、llms.txt、robots（动态 sitemap URL）、明暗主题 CSS、⌘K 搜索 JS、favicon、about/colophon/archives 与可选 blog/projects；新建站点模态 5 个选项 | 集成 `creates_starter_site_that_hugo_builds` 断言 12 个产物 + JSON 可解析 + llms.txt 含站名；`starter::tests`(2) |
+| F03 LAN 预览 QR / 自动端口提示 / 选项变更自动重启 / 意外退出通知 | `app/qr.rs`（SVG QR，无额外图像依赖）+ `server_qr_cmd`；端口自动切换 toast；`set_server_options` 运行中重启；`poll_server_notifications` 轮询意外退出并入通知 | `app::qr`(2)；冒烟；单元测试全绿 |
+| F04 页面操作与筛选 | 筛选 Published/Scheduled/Expired/Changed 与计数；排序 Date/Title/Custom（↑↓ 写 weight）；多选 + Batch Edit 模态（草稿/加标签/去标签）；Duplicate / Translate… / Save as Archetype… / Rename·Move（自动 aliases）；编辑器 ⌘B/⌘I/⌘K/⌃⌘H/⇧⌘L 与页内查找替换 | `content::pages::op_tests`(5)；`tsc --noEmit` |
+| F05 媒体 | 媒体网格选中态、方向键浏览、Space Quick Look（`qlmanage -p`）、Return 重命名、⌘⌫ 废纸篓、New Album | 编译 + 单测 `content::media`(3) |
+| F02 站点列表 | 侧栏 `⋯` 菜单：置顶/分组/Emoji/归档/移出列表 | 编译 + `domain::site`(3) |
+| F09 缺失资源修复 | `remove-missing-asset`：从模板删除指向缺失资源的 link/script/img 标签；修复按钮把 finding.detail 传入 | `remove_missing_asset_strips_the_dangling_tag`（`check::fixes` 5 通过） |
+| F10 GitHub gh-pages 引擎 | 抽出 `force_replace_gh_pages` / `assert_workflow_owned`，用本地裸仓做真 git 端到端 | `gh_pages_branch_is_replaced_from_build_dir`、`foreign_workflow_is_never_overwritten` |
+| 一键复验 | `scripts/verify.sh` | 本次输出 `ALL GREEN` |
 
 ## 3. 功能清单对照（F01–F12）
 
@@ -73,6 +89,8 @@ home http=200  post http=200  home lists post: ok  post body rendered: ok
 | Sparkle 式自动替换安装 | 部分 | 改为"检查→release notes→确认→下载 DMG 并打开"，由用户拖入 Applications；未签名应用不能静默自更 |
 | Sparkle appcast / 系统画像禁用 | 符合 | 更新检查仅带通用 User-Agent，无任何设备或用户标识 |
 
+未实现项与简化项（内联补全、拖拽导入、4 类修复、发布取消、FTP 合并登录、4 项只读 GitHub finding）逐条列在 `docs/acceptance/PARITY.md` 末尾「统计」，不在本文重复。
+
 ## 5. 打包
 
 `cargo build --release` 产出 `src-tauri/target/release/hugokit-rs`（自定义协议内嵌 `ui/dist` 资源）。由于本机无 `cargo-tauri` CLI，应用包由 `scripts/bundle-macos.sh` 手工组装：
@@ -88,4 +106,4 @@ HugoKit RS.app/Contents/
 
 ## 6. 质量门槛
 
-`docs/QUALITY-GATES.md` 记录 L01–L08，每条来自一次真实缺陷（快照失败拒写、路径逃逸、凭据 Keychain、token 仅规范域名、tokio kill 必须 await、多行 JSON front matter、starter 创建缺 `static/css` 目录、托盘图标 PNG 合法性）。
+`docs/QUALITY-GATES.md` 记录 L01–L10，每条来自一次真实缺陷（快照失败拒写、路径逃逸、凭据 Keychain、token 仅规范域名、tokio kill 必须 await、多行 JSON front matter、starter 创建缺 `static/css` 目录、托盘图标 PNG 合法性）。

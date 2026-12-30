@@ -1,0 +1,16 @@
+{{ define "main" }}
+<header class="list-header">
+  <h1>{{ .Title }}</h1>
+  {{ with .Content }}<div class="content">{{ . }}</div>{{ end }}
+</header>
+<ul class="post-list">
+  {{ range .Pages }}
+  <li class="post-card">
+    <h3><a href="{{ .RelPermalink }}">{{ .Title }}</a></h3>
+    <p class="meta">{{ if not .Date.IsZero }}{{ .Date.Format "Jan 2, 2006" }} · {{ end }}{{ .Summary | plainify | truncate 140 }}</p>
+  </li>
+  {{ else }}
+  <li>Nothing here yet.</li>
+  {{ end }}
+</ul>
+{{ end }}

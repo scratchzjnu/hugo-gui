@@ -1,0 +1,36 @@
+baseURL = "https://example.org/"
+languageCode = "en-us"
+title = "__SITE_NAME__"
+enableEmoji = true
+enableRobotsTXT = true
+
+[params]
+  description = "A new site built with HugoKit Starter."
+  accent = "#e4572e"
+  showThemeToggle = true
+  showSearch = true
+
+[taxonomies]
+  tag = "tags"
+  category = "categories"
+
+[markup.goldmark.renderer]
+  unsafe = false
+
+[outputs]
+  home = ["HTML", "RSS", "JSON", "LLMS"]
+
+[mediaTypes."text/llms"]
+  suffixes = ["txt"]
+
+[outputFormats.LLMS]
+  mediaType = "text/llms"
+  baseName = "llms"
+  isPlainText = true
+  notAlternative = true
+
+[outputFormats.JSON]
+  mediaType = "application/json"
+  baseName = "index"
+  isPlainText = true
+  notAlternative = true

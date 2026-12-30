@@ -1,0 +1,11 @@
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="brand" href="{{ "/" | relURL }}">{{ site.Title }}</a>
+    <nav class="nav" aria-label="Main">
+      {{ range site.Menus.main }}<a href="{{ .URL | relURL }}">{{ .Name }}</a>{{ end }}
+      <a href="{{ "archives/" | relURL }}">Archives</a>
+      {{ if site.Params.showSearch }}<button id="search-open" class="icon-btn" type="button" aria-label="Search" title="Search (Cmd+K)">Search ⌘K</button>{{ end }}
+      {{ if site.Params.showThemeToggle }}<button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle dark mode" title="Toggle theme">Theme</button>{{ end }}
+    </nav>
+  </div>
+</header>

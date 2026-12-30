@@ -193,9 +193,7 @@ pub fn prepare_github_target(site_root: &Path, target: &GitHubPagesTarget, token
         let wf = site_root.join(WORKFLOW_PATH);
         if wf.exists() {
             let existing = fs::read_to_string(&wf)?;
-            if !existing.contains(WORKFLOW_MARKER) {
-                return Err(AppError::Conflict("The existing GitHub Actions workflow is not managed by HugoKit".into()));
-            }
+            assert_workflow_owned(&existing)?;
         }
         if let Some(parent) = wf.parent() { fs::create_dir_all(parent)?; }
         let version = crate::hugo::detect::detect_hugo().map(|h| h.version).unwrap_or_else(|| "0.160.1".into());
@@ -237,6 +235,31 @@ pub struct PublishResult {
     pub steps: Vec<String>,
     pub message: String,
     pub live_ok: Option<bool>,
+}
+
+
+/// Replace the whole `gh-pages` branch with the contents of `build_dir` using a throwaway repo, so
+/// nothing from the source branch (or stale build output) leaks into the published branch.
+fn force_replace_gh_pages(build_dir: &Path, remote: &str, token: Option<&str>) -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let tmp_path = tmp.path();
+    Command::new("git").current_dir(tmp_path).args(["init", "-q"]).output()?;
+    let copy_status = Command::new("/bin/cp").args(["-R", &format!("{}/.", build_dir.display()), tmp_path.to_str().unwrap_or("")]).status()?;
+    if !copy_status.success() { return Err(AppError::Invalid("copy build failed".into())); }
+    run_git(tmp_path, &["add", "-A"])?;
+    run_git(tmp_path, &["-c", "user.email=hugokit@local", "-c", "user.name=HugoKit", "commit", "-q", "-m", "Publish"])?;
+    run_git(tmp_path, &["remote", "add", "origin", remote])?;
+    git_with_token(tmp_path, &["push", "--force", "origin", "HEAD:gh-pages"], token)?;
+    Ok(())
+}
+
+/// A workflow file may only be overwritten when HugoKit RS wrote it first.
+fn assert_workflow_owned(existing: &str) -> Result<()> {
+    if existing.contains(WORKFLOW_MARKER) {
+        Ok(())
+    } else {
+        Err(AppError::Conflict("The existing GitHub Actions workflow is not managed by HugoKit".into()))
+    }
 }
 
 /// Ensure the configured git push destination is the target repository (never push elsewhere).
@@ -329,16 +352,8 @@ pub fn publish_github_pages(site_root: &Path, target: &GitHubPagesTarget, token:
             }
             steps.push("Built site on this Mac".into());
             // Push build output to gh-pages via a temporary repository (replaces everything on that branch).
-            let tmp = tempfile::tempdir()?;
-            let tmp_path = tmp.path();
-            Command::new("git").current_dir(tmp_path).args(["init", "-q"]).output()?;
-            let copy_status = Command::new("/bin/cp").args(["-R", &format!("{}/.", build_dir.display()), tmp_path.to_str().unwrap_or("")]).status()?;
-            if !copy_status.success() { return Err(AppError::Invalid("copy build failed".into())); }
-            run_git(tmp_path, &["add", "-A"])?;
-            run_git(tmp_path, &["-c", "user.email=hugokit@local", "-c", "user.name=HugoKit", "commit", "-q", "-m", "Publish"])?;
             let remote = format!("https://github.com/{}.git", target.repo);
-            run_git(tmp_path, &["remote", "add", "origin", &remote])?;
-            git_with_token(tmp_path, &["push", "--force", "origin", "HEAD:gh-pages"], token)?;
+            force_replace_gh_pages(&build_dir, &remote, token)?;
             steps.push("Replaced gh-pages with the built site".into());
             let live_ok = check_live(&target.base_url);
             Ok(PublishResult { ok: true, steps, message: "Published".into(), live_ok })
@@ -388,5 +403,57 @@ mod tests {
     fn redacts_tokens_from_messages() {
         let msg = "fatal: unable to access https://ghp_secret@github.com/";
         assert!(!redact_token(msg, "ghp_secret").contains("ghp_secret"));
+    }
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = Command::new("git").current_dir(dir).args(args).output().unwrap();
+        assert!(out.status.success(), "git {:?} failed: {}", args, String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    #[test]
+    fn gh_pages_branch_is_replaced_from_build_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let bare = root.join("remote.git");
+        assert!(Command::new("git").args(["init", "--bare", "-q", bare.to_str().unwrap()]).status().unwrap().success());
+        // Seed an existing gh-pages branch with stale content.
+        let seed = root.join("seed");
+        fs::create_dir_all(&seed).unwrap();
+        git(&seed, &["init", "-q"]);
+        git(&seed, &["config", "user.email", "t@example.com"]);
+        git(&seed, &["config", "user.name", "T"]);
+        fs::write(seed.join("old.html"), "stale").unwrap();
+        git(&seed, &["add", "-A"]);
+        git(&seed, &["commit", "-q", "-m", "old"]);
+        git(&seed, &["push", "-q", bare.to_str().unwrap(), "HEAD:gh-pages"]);
+
+        let build = root.join("build");
+        fs::create_dir_all(build.join("posts")).unwrap();
+        fs::write(build.join("index.html"), "<h1>fresh</h1>").unwrap();
+        fs::write(build.join("posts/a.html"), "post").unwrap();
+        force_replace_gh_pages(&build, bare.to_str().unwrap(), None).unwrap();
+
+        let files = String::from_utf8(
+            Command::new("git").args(["--git-dir", bare.to_str().unwrap(), "ls-tree", "-r", "--name-only", "gh-pages"]).output().unwrap().stdout,
+        ).unwrap();
+        let lines: Vec<&str> = files.lines().collect();
+        assert!(lines.contains(&"index.html"), "missing index.html in {lines:?}");
+        assert!(lines.contains(&"posts/a.html"), "missing posts/a.html in {lines:?}");
+        assert!(!lines.contains(&"old.html"), "stale file survived: {lines:?}");
+        let subject = git(root, &["--git-dir", bare.to_str().unwrap(), "log", "-1", "--format=%s", "gh-pages"]);
+        assert_eq!(subject, "Publish");
+        // Pushing again stays a single-commit branch (force replace, not append).
+        fs::write(build.join("index.html"), "<h1>second</h1>").unwrap();
+        force_replace_gh_pages(&build, bare.to_str().unwrap(), None).unwrap();
+        let count = git(root, &["--git-dir", bare.to_str().unwrap(), "rev-list", "--count", "gh-pages"]);
+        assert_eq!(count, "1");
+    }
+
+    #[test]
+    fn foreign_workflow_is_never_overwritten() {
+        assert!(assert_workflow_owned("name: CI\non: push\n").is_err());
+        let managed = format!("name: Deploy\n# {WORKFLOW_MARKER}\n");
+        assert!(assert_workflow_owned(&managed).is_ok());
     }
 }

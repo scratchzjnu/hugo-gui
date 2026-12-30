@@ -1,0 +1,14 @@
+{{ define "main" }}
+<article class="post">
+  <header>
+    <h1>{{ .Title }}</h1>
+    <p class="meta">
+      {{ if not .Date.IsZero }}<time datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date.Format "Jan 2, 2006" }}</time> · {{ end }}{{ .ReadingTime }} min read
+      {{ with .Params.tags }}<span class="tags">{{ range . }}<a class="tag" href="{{ "tags/" | relURL }}{{ . | urlize }}/">#{{ . }}</a>{{ end }}</span>{{ end }}
+    </p>
+  </header>
+  {{ with .Params.image }}<img class="cover" src="{{ . | relURL }}" alt="{{ $.Title }}">{{ end }}
+  <div class="content">{{ .Content }}</div>
+  {{ with .Params.categories }}<p class="meta">Categories: {{ delimit . ", " }}</p>{{ end }}
+</article>
+{{ end }}

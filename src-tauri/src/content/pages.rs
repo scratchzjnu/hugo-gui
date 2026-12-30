@@ -407,6 +407,213 @@ pub fn front_matter_field_names(site_root: &Path, rel: &str) -> Vec<String> {
     fs::read_to_string(p).map(|s| front_matter_keys(&s)).unwrap_or_default()
 }
 
+
+// ---------- page operations (copy / translate / archetype / album) ----------
+
+fn slug_from(name: &str) -> String {
+    let slug: String = fold(name).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let slug = slug.trim_matches('-').to_string();
+    if slug.is_empty() { "untitled".to_string() } else { slug }
+}
+
+fn files_in_dir(dir: &Path) -> Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    for entry in WalkDir::new(dir).sort_by_file_name() {
+        let entry = entry.map_err(|e| AppError::Invalid(e.to_string()))?;
+        if entry.file_type().is_file() {
+            out.push(entry.path().to_path_buf());
+        }
+    }
+    Ok(out)
+}
+
+/// Duplicate a page (or a whole leaf bundle) next to the original as `<name>-copy`.
+pub fn copy_page(site_root: &Path, rel: &str) -> Result<String> {
+    let rel_path = PathBuf::from(rel);
+    let src = safe_join(site_root, &rel_path)?;
+    if !src.is_file() { return Err(AppError::Invalid(format!("not a page: {rel}"))); }
+    let parent = rel_path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let stem = rel_path.file_stem().and_then(|s| s.to_str()).unwrap_or("page").to_string();
+    let is_bundle = stem.eq_ignore_ascii_case("index");
+    let base_name = if is_bundle {
+        parent.file_name().and_then(|n| n.to_str()).unwrap_or("album").to_string()
+    } else { stem.clone() };
+    let store = SnapshotStore::default();
+    for n in 1..1000 {
+        let suffix = if n == 1 { "-copy".to_string() } else { format!("-copy-{n}") };
+        let new_base = format!("{base_name}{suffix}");
+        if is_bundle {
+            let new_dir_rel = parent.parent().map(|p| p.join(&new_base)).unwrap_or_else(|| PathBuf::from(&new_base));
+            if site_root.join(&new_dir_rel).exists() { continue; }
+            let src_dir = src.parent().ok_or_else(|| AppError::Invalid("bundle has no parent".into()))?.to_path_buf();
+            let mut writes: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+            for f in files_in_dir(&src_dir)? {
+                let inner = f.strip_prefix(&src_dir).map_err(|e| AppError::Invalid(e.to_string()))?.to_path_buf();
+                writes.push((new_dir_rel.join(inner), fs::read(&f)?));
+            }
+            store.write_batch(site_root, &writes, "Copy Page")?;
+            return Ok(new_dir_rel.join(rel_path.file_name().unwrap()).to_string_lossy().replace('\\', "/"));
+        }
+        let ext = rel_path.extension().and_then(|e| e.to_str()).unwrap_or("md");
+        let new_rel = parent.join(format!("{new_base}.{ext}"));
+        if site_root.join(&new_rel).exists() { continue; }
+        let bytes = fs::read(&src)?;
+        store.write_file(site_root, &new_rel, &bytes, "Copy Page")?;
+        return Ok(new_rel.to_string_lossy().replace('\\', "/"));
+    }
+    Err(AppError::Conflict("too many copies".into()))
+}
+
+/// Create a translated sibling using Hugo's `<name>.<lang>.md` filename convention.
+pub fn translate_page(site_root: &Path, rel: &str, lang: &str) -> Result<String> {
+    let lang = lang.trim().to_lowercase();
+    if lang.is_empty() || !lang.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err(AppError::Invalid("language code must be letters and dashes (e.g. fr, pt-br)".into()));
+    }
+    let rel_path = PathBuf::from(rel);
+    let src = safe_join(site_root, &rel_path)?;
+    if !src.is_file() { return Err(AppError::Invalid(format!("not a page: {rel}"))); }
+    let stem = rel_path.file_stem().and_then(|s| s.to_str()).unwrap_or("page");
+    let ext = rel_path.extension().and_then(|e| e.to_str()).unwrap_or("md");
+    let parent = rel_path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let new_rel = parent.join(format!("{stem}.{lang}.{ext}"));
+    if site_root.join(&new_rel).exists() {
+        return Err(AppError::Conflict(format!("{} already exists", new_rel.display())));
+    }
+    let bytes = fs::read(&src)?;
+    let store = SnapshotStore::default();
+    store.write_file(site_root, &new_rel, &bytes, "Translate Page")?;
+    Ok(new_rel.to_string_lossy().replace('\\', "/"))
+}
+
+fn archetype_text(doc: &str) -> String {
+    let fmt = split_front_matter(doc).map(|f| f.format).unwrap_or(crate::content::frontmatter::FmFormat::Toml);
+    let keys = front_matter_keys(doc);
+    let extras: Vec<String> = keys.iter().filter(|k| !matches!(k.as_str(), "title" | "date" | "draft")).cloned().collect();
+    let mut out = String::new();
+    match fmt {
+        crate::content::frontmatter::FmFormat::Yaml => {
+            out.push_str("---\ntitle: \"{{ replace .File.ContentBaseName \"-\" \" \" | title }}\"\ndate: {{ .Date }}\ndraft: true\n");
+            for k in &extras { out.push_str(&format!("{k}: []\n")); }
+            out.push_str("---\n");
+        }
+        crate::content::frontmatter::FmFormat::Json => {
+            let mut obj = serde_json::Map::new();
+            obj.insert("title".into(), serde_json::json!("{{ replace .File.ContentBaseName \"-\" \" \" | title }}"));
+            obj.insert("date".into(), serde_json::json!("{{ .Date }}"));
+            obj.insert("draft".into(), serde_json::json!(true));
+            for k in &extras { obj.insert(k.clone(), serde_json::json!([])); }
+            out.push_str(&serde_json::to_string_pretty(&serde_json::Value::Object(obj)).unwrap_or_default());
+            out.push('\n');
+        }
+        crate::content::frontmatter::FmFormat::Toml => {
+            out.push_str("+++\ntitle = \"{{ replace .File.ContentBaseName \"-\" \" \" | title }}\"\ndate = {{ .Date }}\ndraft = true\n");
+            for k in &extras { out.push_str(&format!("{k} = []\n")); }
+            out.push_str("+++\n");
+        }
+    }
+    out
+}
+
+/// Persist the shape of an existing page's front matter as `archetypes/<name>.md`.
+pub fn save_as_archetype(site_root: &Path, rel: &str, name: &str) -> Result<String> {
+    let name = name.trim().trim_end_matches(".md");
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err(AppError::Invalid("archetype name must use letters, digits, dashes or underscores".into()));
+    }
+    let text = fs::read_to_string(safe_join(site_root, Path::new(rel))?)?;
+    let dest_rel = PathBuf::from("archetypes").join(format!("{name}.md"));
+    let body = archetype_text(&text);
+    let store = SnapshotStore::default();
+    store.write_file(site_root, &dest_rel, body.as_bytes(), "Save Archetype")?;
+    Ok(dest_rel.to_string_lossy().replace('\\', "/"))
+}
+
+/// Create a new album: `content/<slug>/_index.md` so images can be dropped beside it.
+pub fn new_album(site_root: &Path, name: &str) -> Result<String> {
+    let title = name.trim();
+    if title.is_empty() { return Err(AppError::Invalid("album name is required".into())); }
+    let slug = slug_from(title);
+    let rel = PathBuf::from("content").join(&slug).join("_index.md");
+    if site_root.join(&rel).exists() {
+        return Err(AppError::Conflict(format!("{} already exists", rel.display())));
+    }
+    let text = format!("+++\ntitle = \"{}\"\ndate = {}\ndraft = false\n+++\n", title.replace('"', "\\\""), chrono::Local::now().format("%Y-%m-%d"));
+    let store = SnapshotStore::default();
+    store.write_file(site_root, &rel, text.as_bytes(), "New Album")?;
+    Ok(rel.to_string_lossy().replace('\\', "/"))
+}
+
+#[cfg(test)]
+mod op_tests {
+    use super::*;
+
+    fn seeded() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("content/posts")).unwrap();
+        fs::write(root.join("content/posts/hello.md"), "+++\ntitle = \"Hello\"\ntags = [\"a\"]\n+++\n\nBody text\n").unwrap();
+        dir
+    }
+
+    #[test]
+    fn copy_page_creates_unique_siblings() {
+        let dir = seeded();
+        let root = dir.path();
+        let first = copy_page(root, "content/posts/hello.md").unwrap();
+        let second = copy_page(root, "content/posts/hello.md").unwrap();
+        assert_eq!(first, "content/posts/hello-copy.md");
+        assert_eq!(second, "content/posts/hello-copy-2.md");
+        assert_eq!(fs::read_to_string(root.join(&first)).unwrap(), fs::read_to_string(root.join("content/posts/hello.md")).unwrap());
+    }
+
+    #[test]
+    fn copy_leaf_bundle_copies_resources() {
+        let dir = seeded();
+        let root = dir.path();
+        fs::create_dir_all(root.join("content/trip")).unwrap();
+        fs::write(root.join("content/trip/index.md"), "+++\ntitle = \"Trip\"\n+++\nphoto\n").unwrap();
+        fs::write(root.join("content/trip/beach.jpg"), b"\xff\xd8\xff").unwrap();
+        let new_index = copy_page(root, "content/trip/index.md").unwrap();
+        assert_eq!(new_index, "content/trip-copy/index.md");
+        assert!(root.join("content/trip-copy/beach.jpg").exists());
+    }
+
+    #[test]
+    fn translate_page_uses_hugo_language_suffix() {
+        let dir = seeded();
+        let root = dir.path();
+        let rel = translate_page(root, "content/posts/hello.md", "fr").unwrap();
+        assert_eq!(rel, "content/posts/hello.fr.md");
+        assert!(translate_page(root, "content/posts/hello.md", "fr").is_err());
+        assert!(translate_page(root, "content/posts/hello.md", "../evil").is_err());
+    }
+
+    #[test]
+    fn archetype_from_page_keeps_fields_sorted() {
+        let dir = seeded();
+        let root = dir.path();
+        let rel = save_as_archetype(root, "content/posts/hello.md", "post").unwrap();
+        assert_eq!(rel, "archetypes/post.md");
+        let text = fs::read_to_string(root.join("archetypes/post.md")).unwrap();
+        assert!(text.contains("title = \"{{ replace .File.ContentBaseName"));
+        assert!(text.contains("tags = []"));
+        assert!(text.contains("{{ .Date }}"));
+        assert!(save_as_archetype(root, "content/posts/hello.md", "../bad").is_err());
+    }
+
+    #[test]
+    fn new_album_creates_section_index() {
+        let dir = seeded();
+        let root = dir.path();
+        let rel = new_album(root, "Summer Trip 2026").unwrap();
+        assert_eq!(rel, "content/summer-trip-2026/_index.md");
+        let text = fs::read_to_string(root.join(&rel)).unwrap();
+        assert!(text.contains("title = \"Summer Trip 2026\""));
+        assert!(new_album(root, "Summer Trip 2026").is_err());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

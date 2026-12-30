@@ -110,3 +110,11 @@ button { cursor: pointer; }
 .toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: #23211d; color: #fff; padding: 8px 14px; border-radius: 99px; font-size: 12px; z-index: 90; }
 .small { font-size: 12px; color: var(--muted); }
 .pill { display: inline-block; padding: 1px 7px; border-radius: 99px; font-size: 11px; border: 1px solid var(--border); background: #faf9f6; }
+
+/* parity additions: media selection, find/replace bar, sidebar site menu */
+.media-card.active { outline: 2px solid var(--accent); outline-offset: 1px; }
+.find-bar { display: flex; gap: 6px; align-items: center; padding: 6px 0; flex-wrap: wrap; }
+.find-bar input { flex: 1 1 140px; min-width: 120px; padding: 4px 8px; font: inherit; font-size: 12px; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; }
+.site-row .site-menu-btn { margin-left: auto; background: transparent; border: none; color: var(--muted); cursor: pointer; padding: 0 4px; font-size: 14px; line-height: 1; opacity: 0; }
+.site-row:hover .site-menu-btn, .site-row.active .site-menu-btn { opacity: 1; }
+.site-row .site-menu-btn:hover { color: var(--fg); }

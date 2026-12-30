@@ -1,6 +1,7 @@
 pub mod commands;
 pub mod diagnostics;
 pub mod platform;
+pub mod qr;
 pub mod reference;
 pub mod state;
 pub mod update;
@@ -119,6 +120,13 @@ pub fn run() {
             commands::check_for_update_cmd,
             commands::download_update_cmd,
             commands::ui_heartbeat,
+            commands::server_qr_cmd,
+            commands::copy_page_cmd,
+            commands::translate_page_cmd,
+            commands::save_archetype_cmd,
+            commands::new_album_cmd,
+            commands::quick_look_media,
+            commands::poll_server_notifications,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HugoKit RS");
