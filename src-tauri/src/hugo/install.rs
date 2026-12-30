@@ -27,7 +27,7 @@ pub struct GithubAsset {
 
 pub fn curl_bytes(url: &str) -> Result<Vec<u8>> {
     let out = Command::new("/usr/bin/curl")
-        .args(["--fail", "--location", "--silent", "--show-error", "--http1.1", "--max-time", "60", "--retry", "3", "--retry-delay", "1", "--retry-all-errors", url])
+        .args(["--fail", "--location", "--silent", "--show-error", "--http1.1", "--max-time", "60", "--retry", "6", "--retry-delay", "2", "--retry-all-errors", url])
         .output()?;
     if !out.status.success() {
         return Err(AppError::Network(format!(
@@ -44,7 +44,7 @@ pub fn curl_download(url: &str, dest: &Path) -> Result<()> {
             // HTTP/1.1 avoids HTTP/2 framing stalls seen through local proxies; retry-all-errors
             // re-attempts dropped transfers instead of failing on the first framing error.
             "--fail", "--location", "--silent", "--show-error", "--http1.1", "--max-time", "1800",
-            "--retry", "5", "--retry-delay", "2", "--retry-all-errors",
+            "--retry", "12", "--retry-delay", "3", "--retry-max-time", "1500", "--retry-all-errors",
             "--output", dest.to_str().ok_or_else(|| AppError::Invalid("bad path".into()))?,
             url,
         ])
@@ -583,6 +583,18 @@ mod tests {
         assert!(text.starts_with("hugo v0."), "got {text}");
         let parsed = parse_version(&text).unwrap();
         assert!(!parsed.version.is_empty());
+    }
+
+    #[test]
+    #[ignore = "manual: provisions Dart Sass next to the system Hugo (used before the SCSS Starter build test)"]
+    fn installs_dart_sass_next_to_the_system_hugo() {
+        let hugo = crate::hugo::detect::detect_hugo().expect("hugo must be installed");
+        let sass = ensure_dart_sass(Some(Path::new(&hugo.path))).unwrap();
+        let out = Command::new(&sass).arg("--version").output().unwrap();
+        assert!(out.status.success(), "sass --version failed: {}", String::from_utf8_lossy(&out.stderr));
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        assert!(!text.trim().is_empty(), "sass --version printed nothing");
+        eprintln!("installed {} ({})", sass.display(), text.trim());
     }
 
     #[test]

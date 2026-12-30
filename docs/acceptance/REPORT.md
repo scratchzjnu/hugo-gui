@@ -8,7 +8,7 @@
 
 | 检查 | 命令 | 结果 |
 | --- | --- | --- |
-| 单元测试 | `cd src-tauri && cargo test --lib` | 114 passed, 0 failed |
+| 单元测试 | `cd src-tauri && cargo test --lib` | 117 passed, 0 failed, 5 ignored（5 个 `#[ignore]` 手动测试全部已在本机跑通：真实 `.pkg` 解包、Dart Sass 联网下载安装、Dart Sass 装到系统 Hugo 旁、真实 GitHub OAuth 端点 404 探测、真实通知横幅） |
 | 集成测试（真实 Hugo） | `cargo test --test integration` | 4 passed（探测、Starter 建站并构建、隔离 Check 评分、Server 起停 + HTTP 探活） |
 | 资源回归测试 | `cargo test --test tray_icon_decode` | 1 passed（内嵌托盘 PNG 解码为 22×22 RGBA） |
 | Lint | `cargo clippy --all-targets` | 0 warning |
@@ -16,13 +16,13 @@
 | 前端产物 | `npm run build` | `ui/dist` 生成（JS ≈ 92.9 KB，CSS ≈ 9.8 KB） |
 | 前端单测 | `cd ui && npm test` | 12 passed（`tests/complete.test.mjs` 9：`[[` 页面链接、`{{` 站点短代码/内置短代码/模板片段、短代码参数提示、relref 归一化、接受与光标位；`tests/drop.test.mjs` 3：拖放坐标换算、光标范围换算、按落点插入） |
 
-单测分布（2026-12-30 第五轮补充后，共 114）：app 19（platform 4 / update 5 / urlscheme 5 / reference 2 / diagnostics 1 / qr 2）、check 18（fixes 12 / health 6）、config 6、content 21（frontmatter 4 / media 4 / pages 13 含 op_tests 5）、domain 11（paths 2 / site 3 / snapshot 4 / starter 2）、hugo 17（command 4 / detect 3 / install 6 / log 2 / server 2）、publish 22（cancel 2 / github 9 / manifest 4 / sftp 5 / tests 2）。
+单测分布（2026-12-30 第六轮补充后，共 122 = 117 passed + 5 ignored）：app 20（platform 5 含 1 ignored / update 5 / urlscheme 5 / reference 2 / diagnostics 1 / qr 2）、check 18（fixes 12 / health 6）、config 6、content 21（frontmatter 4 / media 4 / pages 13 含 op_tests 5）、domain 11（paths 2 / site 3 / snapshot 4 / starter 2）、hugo 23（command 4 / detect 3 / install 10 含 2 ignored / log 2 / server 2）、publish 25（cancel 2 / github 11 含 1 ignored / manifest 4 / sftp 5 / tests 2）。
 
 逐条功能对照见 `docs/acceptance/PARITY.md`（F01–F12 每条目 → 代码位置 + 守护测试）。
 
 ## 2. 桌面启动与端到端冒烟
 
-环境：Intel Mac + macOS 26.x，无显示器会话（`list_screens()` 为空，`screencapture` 返回 `could not create image from display`），因此**窗口像素截图不可得**，改用可验证的替代证据：
+环境：Intel Mac + macOS 26.x，**存在可用 Aqua 图形会话**（主显示器 1440×900@2x Retina，另有第二显示器 1920×1080；`screencapture` 可正常取图）。前几轮误判为「无显示器会话」，本轮（第六轮）已用真实窗口截图完成界面验收，见 §2.6。自动化替代证据仍保留如下：
 
 1. 窗口存在：computer-use `list_apps()` 报告应用 `hugokit-rs` 可操作窗口，标题 `HugoKit RS`，canvas 1280×820（`tauri.conf.json` 配置值）。
 2. 前端真实加载：`ui/src/main.ts` 在 `boot()` 完成后调用 `ui_heartbeat` 命令，写入 `~/Library/Application Support/hugokit-rs/ui-heartbeat.txt`。使用真实 Hugo 站点作为冒烟站点（注册到 `sites.json`）后重启应用，记录为：
@@ -97,6 +97,26 @@ ALL GREEN
 | F05 拖图按指针落点插入 | `ui/src/drop.ts`：`dropPointInRect`（物理像素 ÷ `devicePixelRatio`，CSS 坐标必须落在编辑器矩形内，非法负载回退）、`caretIndexFromRange`（仅接受 textarea 或文本节点并钳制边界）；`main.ts` 在导入 await 前捕获 `caretRangeFromPoint`/`caretPositionFromPoint` 的光标偏移，插入用 `setRangeText(insertion, at, at)` | `tests/drop.test.mjs` 3 项：2x 换算与越界/非法负载回退；textarea/文本节点偏移与钳制、非文本元素回退；按指针偏移插入而非旧选区 |
 | 一键复验 | `scripts/verify.sh` | 输出 `ALL GREEN`（116 + 4 + 1，另有 2 个 `#[ignore]` 手动测试均已跑通：真实 `.pkg` 解包执行、Dart Sass 真实下载→digest 校验→整目录安装→`sass --version`；前端 12；冒烟心跳 `boot-ok sites=1 pages=1 targets=0 crash=none drop=true dom=3224 selected=verify000001`；1313 端口首页/文章 200） |
 
+### 2.6 第六轮实机界面验收（真实窗口截图）与修复
+
+本轮把发布产物 `dist/HugoKit RS.app` 用 `open -a` 真正启动在图形会话中，用 CGEvent 合成点击驱动界面（先 `activate` 再点击；工具为一次性 Swift 脚本），`screencapture -R` 截取窗口区域（Retina 2x），再用 `sips -Z 1200` 压缩为 JPEG 供检视。截图存于 `docs/acceptance/screenshots/`。
+
+| 截图 | 操作路径 | 证实 |
+| --- | --- | --- |
+| `01-pages-editor.jpg` | 启动 → Sites 选中 HugoKit Demo（Starter 生成） | 侧栏/工具栏/页面列表（8 篇，Published 8）/Write 编辑器与 Front Matter 正常渲染；工具栏点亮 `http://localhost:1313/` |
+| `02-split-preview-scss-starter.jpg` | 点 Start（hugo server 起 1313）→ 点 Split | 右栏 iframe 显示 **经 Dart Sass 编译的 SCSS Starter** 真实页面：站点标题、导航、Recent posts 卡片、日期、摘要（Hugo 0.160.1 + Dart Sass 2.3.0） |
+| `03-check-score.jpg` | 点 Check | 隔离构建完成：`98 Site checked`，13 HTML pages、54 KB assets、0.23 s build time、`0.160.1`；1 条 finding `NOTE Pages lack a date field 5 page(s)` |
+| `04-site-config.jpg` | Site › Config | 配置表单（Basics/Params/Additional fields…）与 Raw TOML 对照区渲染 |
+| `05-media-library.jpg` | Media | 媒体库存在并列出 `static/favicon.svg` |
+| `06-reference-dialog.jpg` | 点 Reference | `Hugo Reference — 195 entries` 搜索与条目列表 |
+| `07-notification-banner.jpg` | `osascript display notification`（与 `platform::post_notification` 同一脚本） | 通知中心真实弹出横幅「HugoKit RS · notification path verification」 |
+
+**实机验收发现并修复的缺陷（Split 预览空白）**：分栏后 iframe 一直空白。根因两条：① 文档 CSP `default-src 'self'` 未声明 `frame-src`，帧回落到 default-src，`http://localhost:1313` 被拦；② 打包 Info.plist 缺 `NSAppTransportSecurity` 本地例外。修复：`src-tauri/tauri.conf.json` 的 CSP 追加 `frame-src http://localhost:* http://127.0.0.1:*`；`scripts/bundle-macos.sh` 的 Info.plist 增加 `NSAppTransportSecurity`（`NSAllowsLocalNetworking` + `localhost`/`127.0.0.1` 的 `NSExceptionAllowsInsecureHTTPLoads`）；`scripts/verify.sh` 新增 1b 步以 grep 守卫这两条策略。重打 `.app` 后按同一路径复测，截图 02 显示预览正常。
+
+**原生通知**：新增 `#[ignore]` 测试 `posts_a_real_notification_banner`（调 `platform::post_notification`，osascript 退出码 0），并截图到真实横幅（07）。
+
+**真实 GitHub OAuth 端点探测**：`github::curl_post` 改为 `--write-out %{http_code}` 读状态码与响应体，错误信息直接带 GitHub 的 OAuth 错误 JSON（回环 404 单测 `curl_post_surfaces_the_http_error_body`）；`#[ignore]` 测试 `real_github_device_endpoint_rejects_unknown_client` 用占位 client_id 请求真实 `https://github.com/login/device/code`，得到 `GitHub returned HTTP 404: {"error":"Not Found"}`——真实端点可达、请求格式与错误解析一致。真实授权仍缺已注册 OAuth App 的 client id。
+
 ## 3. 功能清单对照（F01–F12）
 
 | 域 | 状态 | 说明与证据 |
@@ -118,15 +138,15 @@ ALL GREEN
 
 | 项 | 状态 | 原因与替代验证 |
 | --- | --- | --- |
-| 窗口像素截图 | 未取得 | 会话无显示器（非应用缺陷）。以窗口枚举 + UI 心跳 + HTTP 探活替代；见 §2 |
-| 菜单栏图标视觉状态 | 未截图 | 同上；图标解码、菜单构建、状态切换代码经编译与 `app::platform` 单测 |
-| 原生通知弹窗 | 未实际弹出 | 以 `applescript_for_notification` 转义单测 + `NotificationSettings` 门控单测覆盖；系统层面依赖 osascript，失败仅静默降级 |
-| GitHub OAuth device flow 与真实远端推送 | 未联外网 | 需真实 GitHub Client ID 与账号授权（`HUGOKIT_GITHUB_CLIENT_ID`）。协议层已用本地回环 HTTP + 真 curl 跑通（设备码、轮询 pending/slow_down/access_token、runs 状态推进与超时）；另覆盖 workflow 生成、URL/token 白名单、脱敏等纯逻辑单测 |
+| 窗口像素截图 | 已取得 | 本机存在 Aqua 会话（前几轮误判为无显示器）。`docs/acceptance/screenshots/` 7 张真实截图：编辑器、SCSS Starter 分栏预览、Check 评分、Site 配置、媒体库、Reference 对话框、通知横幅；见 §2.6 |
+| 菜单栏图标视觉状态 | 未单独截图 | 已能截图，但本轮未单独截取菜单栏托盘图标；图标解码、菜单构建、状态切换有 `app::platform` 单测与 tray_icon_decode 集成测试 |
+| 原生通知弹窗 | 已实际弹出 | 本机真实弹出横幅并截图（`07-notification-banner.jpg`）；`#[ignore]` 测试 `posts_a_real_notification_banner` 通过；另有 `applescript_for_notification` 转义单测 + `NotificationSettings` 门控单测 |
+| GitHub OAuth device flow 与真实远端推送 | 真实端点已探测；授权/写入未联 | 对真实 `github.com/login/device/code` 以占位 client_id 取得 `HTTP 404 {"error":"Not Found"}`（`real_github_device_endpoint_rejects_unknown_client`），错误体已透传到应用错误信息（`curl_post` 改读状态码）。完整授权需真实 GitHub Client ID 与账号（`HUGOKIT_GITHUB_CLIENT_ID`）。协议层已用本地回环 HTTP + 真 curl 跑通（设备码、轮询 pending/slow_down/access_token、runs 状态推进与超时）；另覆盖 workflow 生成、URL/token 白名单、脱敏等纯逻辑单测 |
 | SFTP/FTP 真实远端上传 | 未做实机 | 需要目标主机与 sshpass。已覆盖 manifest 差异、上传顺序、删除重试、协议解析单测；命令层实现完整 |
 | Sparkle 式自动替换安装 | 部分 | 改为"检查→release notes→确认→下载 DMG 并打开"，由用户拖入 Applications；未签名应用不能静默自更 |
 | Sparkle appcast / 系统画像禁用 | 符合 | 更新检查仅带通用 User-Agent，无任何设备或用户标识 |
 
-第三轮关闭了原列 6 项未闭环；第四轮又关闭了「统计」中的 5 项（`[[`/`{{` 语义对齐与动态短代码、setext 大纲、文件夹递归导入、端口冲突询问模态、workflow 冲突双向修复），并让设备码流程与 runs 轮询对回环 HTTP 服务真跑；第五轮关闭剩余 4 处简化中的 3 处（`.pkg` 安装、短代码参数提示、拖图指针落点），并为 Hugo 0.170+ 变更补齐 Dart Sass 注入与按需下载。现存的 1 处简化（Starter 用纯 CSS，不依赖 Sass）与联外网限制逐条列在 `PARITY.md` 末尾「统计」，不在本文重复；未实现功能缺口为 0 项。真实 `hugo_0.173.2_darwin-universal.pkg` 已完整下载（约 18 分钟，代理速度 20–40 KB/s）并以应用自身的 `extract_binary_from_pkg` 实测解包与执行通过；本轮还借真实下载修掉了 Dart Sass 的两处实测缺陷（资产命名连字符、归档须整目录安装）与 curl 代理重试策略。
+第三轮关闭了原列 6 项未闭环；第四轮关闭「统计」中 5 项；第五轮关闭剩余 4 处简化中的 3 处并为 Hugo 0.170+ 变更补齐 Dart Sass 注入与按需下载；第六轮关闭最后 1 处简化（Starter 改用 SCSS + Dart Sass，真实 Sass 2.3.0 装入并构建通过），并以真实窗口截图完成界面验收、修复 Split 预览 iframe 被 CSP+ATS 拦截的缺陷、实测原生通知横幅与真实 GitHub OAuth 端点 404。现 **未实现功能缺口 0 项、明确简化 0 处**；仅剩需外部凭据/主机的联外项逐条列在 `PARITY.md` 末尾「统计」，不在本文重复。
 
 ## 5. 打包
 

@@ -12,6 +12,13 @@ step "1/5 clippy"
 (cd "$ROOT/src-tauri" && cargo clippy --all-targets --message-format short 2>&1 | grep -E "^(src|tests)/" && exit 1 || exit 0)
 check $? "clippy clean"
 
+step "1b/5 preview frame policy"
+# Split preview and Template Preview load the local Hugo server in an iframe: the WKWebView
+# document CSP must allow localhost frames and the bundle's ATS must allow local HTTP.
+grep -q "frame-src http://localhost:\* http://127.0.0.1:\*" "$ROOT/src-tauri/tauri.conf.json" \
+  && grep -q "NSAllowsLocalNetworking" "$ROOT/scripts/bundle-macos.sh"
+check $? "CSP + ATS allow local preview iframes"
+
 step "2/5 cargo test"
 (cd "$ROOT/src-tauri" && cargo test 2>&1 | grep -E "^test result|FAILED")
 check ${PIPESTATUS[0]:-0} "cargo test"

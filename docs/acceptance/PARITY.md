@@ -16,14 +16,14 @@
 | 工具栏缺 Hugo 状态与 Install…；设置内可装/重检 | ✅ | `renderToolbar`（`!S.hugo.found` → Install Hugo… 按钮）、Settings 模态 |
 | 版本显示与 `hugo version` 解析（extended/deploy） | ✅ | `parse_version`；`hugo::detect`(3) |
 
-## F02 站点管理与创建（✅，1 项简化）
+## F02 站点管理与创建（✅）
 
 | 条目 | 状态 | 证据 |
 | --- | --- | --- |
 | 打开已有站点 / Git URL 克隆（含子模块）/ 新建站点 / 监视文件夹（3 层，跳过 9 类目录） | ✅ | `domain/site.rs` `add_site`、`import_from_git`（`--recurse-submodules`）、`watch_folder`（max_depth 3）、`domain::site`(3)；UI Add Site 模态含每种入口 |
 | 站点识别（5 种配置文件 + config/ 目录）与「配置存在但结构不完整」警告 | ✅ | `detect_config`/`validate_site` |
 | HugoKit Starter：404、robots、sitemap、RSS、SEO partial、明暗主题、archive、colophon、⌘K 搜索、分享图 meta、llms.txt、可选 blog/projects/about/theme toggle/tags | ✅ | `src-tauri/starter/**` 内嵌模板（`domain/starter.rs`）；集成 `creates_starter_site_that_hugo_builds` 断言 12 个产物文件 + `index.json` 合法 + 首页含搜索/主题切换 + `llms.txt` 含站名；`starter::tests`(2)；新建站点模态 5 个选项开关 |
-| Starter 使用 Dart Sass | ◐ | Starter 用纯 CSS 变量 + `prefers-color-scheme` 实现明暗主题，无需 sass 即可构建；Dart Sass 仅在站点自身使用 `.scss` 时由 `ensure_dart_sass` 提供 |
+| Starter 使用 Dart Sass | ✅ | Starter 样式为 `assets/css/main.scss`（SCSS 变量 + `@mixin dark-palette` 嵌套/插值），`layouts/partials/head.html` 走 Hugo Pipes：`resources.Get "css/main.scss" \| css.Sass (dict "transpiler" "dartsass" "outputStyle" "compressed") \| fingerprint`，输出带 fingerprint + `integrity` 的压缩 CSS。站点含 `.scss` 时 `ensure_sass_for_site` 在服务/Check/发布前于 Hugo 同目录自动补齐 Dart Sass；本轮把真实 Dart Sass 2.3.0 装到 `/usr/local/bin/sass`（经应用自身 `ensure_dart_sass`，124 s）后 Starter 构建通过（Check：13 HTML、54 KB、0.23 s）。集成 `creates_starter_site_that_hugo_builds` 断言 `public/css/main*.css` 存在、含 `--accent`/`--card`、无 `@mixin`/`#{` 残留、`index.html` 链接该指纹名并带 `integrity`，且构建前 `has_dart_sass` 为真；`domain::starter::tests` 断言模板含 `css.Sass` + `dartsass` 且无 `static/css`。实机截图 `docs/acceptance/screenshots/02-split-preview-scss-starter.jpg`（Hugo 0.160.1 服务渲染 Starter 的明暗主题/搜索/卡片） |
 | Blank 模板（`hugo new site` + 欢迎页 + 可选配置格式） | ✅ | `create_site_with_options`；`SiteTemplate::Blank` |
 | 列表：搜索、置顶、分组、emoji、归档/还原、移除不删文件 | ✅ | `update_site_record`/`remove_site` + 侧栏 `⋯` 站点菜单（Pin / Set Group / Set Emoji / Archive / Remove）；archived 不显示在活动列表 |
 | All Sites（⌘0）总表；站点概览（最近编辑、草稿、git、最近检查） | ✅ | UI All Sites 视图；`site_overview` 命令 |
@@ -51,7 +51,7 @@
 | 按 section 分组、日期降序；排序 date/title/custom（写 `weight`）；All/Published/Drafts/Scheduled/Expired/Changed 计数 | ✅ | `filteredPages` + 排序下拉 + 上下移按钮 → `custom_order_cmd`（`set_custom_order` 单批写单快照）；`content::pages`(4) |
 | ⌘F 标题/路径/正文搜索，忽略大小写与变音符，短语匹配，摘录与行号 | ✅ | `search_pages` + `pages.rs` 单测 `search_ignores_diacritics_and_matches_phrase` |
 | 新建（`hugo new content`，可选 section/archetype）、复制、翻译、重命名/移动（默认 aliases）、删除到废纸篓、存为 archetype、批量编辑（草稿/标签） | ✅ | `create_page`、`copy_page`、`translate_page`、`rename_page`、`delete_page`、`save_as_archetype`、`batch_edit`；`content::pages::op_tests`(5)+原(4) |
-| Write / Split（真实 server iframe）/ Preview；⌘S 保存；无自动保存；字数/字符/阅读时间 | ✅ | `renderMainColumn` 三模式；`save_page`；`count_words` |
+| Write / Split（真实 server iframe）/ Preview；⌘S 保存；无自动保存；字数/字符/阅读时间 | ✅ | `renderMainColumn` 三模式；`save_page`；`count_words`。**2026-12-30 实机截图验收发现并修复**：文档 CSP `default-src 'self'` 未含 `frame-src`、打包 Info.plist 无 ATS 本地网络例外 ⇒ Split/模板预览 iframe 空白；`tauri.conf.json` 增 `frame-src http://localhost:* http://127.0.0.1:*`，`scripts/bundle-macos.sh` 增 `NSAppTransportSecurity`（`NSAllowsLocalNetworking` + localhost/127.0.0.1 的 `NSExceptionAllowsInsecureHTTPLoads`），`scripts/verify.sh` 1b 步 grep 守卫。修复后实机点 Start→Split，iframe 呈现完整渲染页（截图 02） |
 | 编辑器快捷键 ⌘B、⌘I、⌘K 链接、⌃⌘H 标题、⇧⌘L 列表、⌘F/⌥⌘F 查找替换（Replace All） | ✅ | `attachEditorKeys` + `surroundSelection`/`insertLink`/`prefixLines` + 编辑器内查找栏（`findNextInPage`/`replaceAllInPage`） |
 | `[[` 页面链接补全、`{{` 短代码补全 | ✅ | 按 HugoKit 语义分两路：`[[` 列出站点页面（取自 `S.pages`，按标题或路径过滤）并插入 `[Title]({{< relref "posts/hello" >}})`（`relrefTarget` 去 `content/`、扩展名、`/index`、`/_index`）；`{{` 先列站点短代码（Rust `pages::site_shortcodes` 扫 `layouts/shortcodes` 与 `themes/*/layouts/shortcodes`，`site_completions_cmd` 随选站点下发），再列 10 个内置短代码兜底（同名以站点为准），输入 `{{ .` 时为 12 个模板片段。`ui/src/complete.ts` 纯函数 + `main.ts` 弹层（↑↓/Tab/Enter/Esc/点击，`$0` 光标位）。**参数提示**：`pages::shortcode_params` 解析每个短代码模板里的 `.Get "name"` 与 `.Get N`（按出现顺序去重），`site_shortcode_specs` 按「项目 `layouts/shortcodes` 覆盖主题、主题按名排序」返回名称+参数，`site_completions_cmd` 下发 `shortcodes` 与 `params`（位置参数记作 `#0`）；前端 `shortcodeHint` 显示为 `site shortcode · src, alt, #0`。`ui/tests/complete.test.mjs` 9 项（verify.sh 步骤 3）；`site_shortcodes_lists_layouts_and_themes`、`shortcode_params_reads_named_and_positional_gets_in_order`、`site_shortcode_specs_prefers_project_layout_over_theme` |
 | 文档大纲（忽略代码围栏与 #hashtag、setext） | ✅ | `outline` 识别 ATX 与 setext（`===` 一级 / `---` 二级下划线；要求前行为普通文本，空行后的分隔线、列表项、围栏内均不算）并记录起始行号；`outline_recognises_setext_headings_only_when_underlined`、`outline_ignores_fenced_code_and_hashtags` |
@@ -91,12 +91,12 @@ Structured 表单 8 个分组 + Raw 文本同文档双向同步、TOML/YAML/JSON
 | 修复：YAML 引号规范化、重复表/缺括号修复、LibSass→Dart Sass、workflow 与 gh-pages 冲突切换 | ✅ | 见上一行。`repair_toml_syntax` 仅在修复后 `toml_edit` 解析通过时才生效；LibSass 仅改写模板/配置中的 `libsass`→`dartsass`；workflow 冲突双向：`workflow-conflict` = 删自管 workflow 走 gh-pages 分支；`workflow-conflict-actions` = 保留 Actions、`git branch -m gh-pages gh-pages-archive`（本地无 gh-pages 或已有 `gh-pages-archive` 则拒绝且不改文件）。finding 行同时给出 Fix… 与 Keep Actions…；后者 `FixPreview.note` 给出动作与撤销命令，UI 预览模态显示 note 并允许 Apply |
 | 检查：baseURL 与 GitHub Pages 仓库地址不符、workflow 与 gh-pages 冲突、git 将推送到别的仓库、分支与发布目标不一致 | ✅ | `check/health.rs::github_publish_findings` 只读 finding：`github-pages-url-mismatch`、`github-remote-mismatch`（origin 主机非 GitHub）、`github-workflow-conflict`（带 `workflow-conflict` / `workflow-conflict-actions` 两种修复）、`github-branch-mismatch`（workflow 字面 branches 不含当前分支；含 `${{ }}` 表达式时跳过）；`parses_github_remotes_and_pages_urls`、`workflow_branches_are_read_literally_and_expressions_are_skipped`、`github_findings_cover_url_conflict_and_branch_mismatch`。推送前强制校验仍在 |
 
-## F10 发布（✅ 核心；外部网络端到端未联外网验证）
+## F10 发布（✅；需凭据的远端真实写入未联外网）
 
 | 条目 | 状态 | 证据 |
 | --- | --- | --- |
 | 多目标、独立状态/暂停、Publish Here、Publish to All、Try Again（仅失败）、并行发布 | ✅ | `publish/mod.rs` `active_targets`/`publish_many`；`publish_all_cmd` 真并行 + 记录 `last_status`；UI 三按钮 |
-| GitHub device flow、token 存 Keychain、仅发 github.com | ✅ | `start_device_flow`/`poll_device_token`（client id 由 `HUGOKIT_GITHUB_CLIENT_ID` 注入）、`keychain_store/load`（`security`）、`token_allowed_url`；`publish::github`(9)。**本轮**：抽 `poll_device_token_raw`（不写钥匙串，便于测试）与 `device_flow_round_trip_over_http`——对本地回环 HTTP 服务真跑 curl，依次走 `/login/device/code` → `authorization_pending` → `slow_down` → `access_token`；端点仅测试期可由 `HUGOKIT_GITHUB_OAUTH_BASE`（必须 `http://127.0.0.1:`）覆盖。**注**：真实 GitHub OAuth App 仍未联外网 |
+| GitHub device flow、token 存 Keychain、仅发 github.com | ✅ | `start_device_flow`/`poll_device_token`（client id 由 `HUGOKIT_GITHUB_CLIENT_ID` 注入）、`keychain_store/load`（`security`）、`token_allowed_url`；`publish::github`(9)。**本轮**：抽 `poll_device_token_raw`（不写钥匙串，便于测试）与 `device_flow_round_trip_over_http`——对本地回环 HTTP 服务真跑 curl，依次走 `/login/device/code` → `authorization_pending` → `slow_down` → `access_token`；端点仅测试期可由 `HUGOKIT_GITHUB_OAUTH_BASE`（必须 `http://127.0.0.1:`）覆盖。**注**：真实 GitHub OAuth App 仍未联外网；**OAuth 错误透传**：`curl_post` 改为 `--write-out %{http_code}` 读状态码与响应体，GitHub 的 OAuth 错误 JSON 直接进错误信息（回环 404 单测 `curl_post_surfaces_the_http_error_body`）；`#[ignore]` 联网实测 `real_github_device_endpoint_rejects_unknown_client`：对真实 `github.com/login/device/code` 用占位 client_id 得到 `GitHub returned HTTP 404: {"error":"Not Found"}`，证明真实 OAuth 端点可达且请求/解析路径一致（真实授权仍需注册 OAuth App 的 client id） |
 | GitHub Pages：GitHubActions（提交推送 + 写 `.github/workflows/hugo-deploy.yml` + 轮询 runs ≤5 分钟）与 BuiltSiteBranch（本机构建 force push gh-pages） | ✅ | `workflow_yaml`、`prepare_github_target`、workflow 归属校验、`force_replace_gh_pages`；本地裸仓端到端 `gh_pages_branch_is_replaced_from_build_dir`。**本轮**：轮询抽出 `poll_workflow_run(repo, sha, token, attempts, interval)`；`workflow_run_polling_follows_status_until_completion`（空列表→in_progress→completed/success）与 `workflow_run_polling_reports_failure_and_timeout`（failed→`failed (failure)`；两轮 in_progress→`no run found`）对回环 HTTP 服务真跑 GET `/repos/.../actions/runs?head_sha=...`（测试期 `HUGOKIT_GITHUB_API_BASE` 覆盖；`github_api` 对覆盖端点只放行 `http://127.0.0.1:`）。**注**：真实 GitHub Actions runs 仍未联外网 |
 | 目标配置：baseURL、origin 校验、.gitignore、开启 Pages、非托管 workflow 拒绝覆盖 | ✅ | `prepare_github_target`、`assert_push_target`、`assert_workflow_owned`；`foreign_workflow_is_never_overwritten` |
 | SFTP/FTP 目标字段、Test Connection、密码 Keychain、sshpass、curl TLS1.2、钥匙文件 | ✅ | `publish/sftp.rs` `HostTarget`/`parse_host_input`/`test_connection`/`SystemTransport`；`publish::sftp`(3)。真实远端服务器未联外网 |
@@ -113,7 +113,7 @@ Structured 表单 8 个分组 + Raw 文本同文档双向同步、TOML/YAML/JSON
 | --- | --- | --- |
 | Settings：菜单栏图标、重启恢复服务、发布前显示变更、背景外观（flat/warm-gradient/quartet/liquid-glass）、扫描文件夹与 Scan Now、通知开关、账户/归档站点 | ✅ | `AppSettings`/`Persisted` + `settings` 模态 + `watch_folder`/`rescan_folders` |
 | Menu bar extra：运行中绿点、启动/停止/重启/打开浏览器/退出；可关闭 | ✅ | `app/platform.rs` `setup_tray` + `tray-idle.png`/`tray-running.png`（`tray_icon_decode`）；`app::platform`(4) |
-| 原生通知（4 类事件开关）、系统菜单、快捷键 | ✅ | `platform::notify_event`/`notify_publish`（osascript）+ 开关门控单测；`notify_server_exited_cmd` 由前端 2.5s 轮询触发 |
+| 原生通知（4 类事件开关）、系统菜单、快捷键 | ✅ | `platform::notify_event`/`notify_publish`（osascript）+ 开关门控单测；`notify_server_exited_cmd` 由前端 2.5s 轮询触发；**真实横幅实测**：本机 Aqua 会话 `display notification` 弹出「HugoKit RS / notification path verification」横幅并截图（`docs/acceptance/screenshots/07-notification-banner.jpg`），`#[ignore]` 测试 `posts_a_real_notification_banner` 调 `post_notification` 通过 |
 | Hugo Reference：195 条 12 类可搜索 | ✅ | `app/reference.rs`（测试断言恰 195 条）；`app::reference`(2) |
 | Copy Diagnostics 脱敏（家目录→~，抹 ghp_/gho_/github_pat_/password/token） | ✅ | `app/diagnostics.rs`；`app::diagnostics`(1) |
 | 崩溃报告 panic hook → 下次启动展示、不上报 | ✅ | `platform::install_panic_hook`/`take_crash_report` + UI crash 模态（真机触发过一次） |
@@ -123,7 +123,8 @@ Structured 表单 8 个分组 + Raw 文本同文档双向同步、TOML/YAML/JSON
 
 ## 统计
 
-- ✅ 已实现并自动化验证：F01 全部（含 `.pkg` 安装路径与站点按需自动补齐 Dart Sass）、F02 除 Dart Sass Starter 外全部、F03 全部（含端口冲突询问模态）、F04 全部（含 `[[` 页面链接 / `{{` 站点短代码动态补全与参数提示、setext 大纲）、F05 全部（文件夹递归导入、拖图按指针落点插入）、F06–F08 全部、F09 全部（10 类检查修复 + workflow 冲突双向 + 4 项 GitHub 只读 finding）、F10 全部逻辑层（取消终止子进程、FTP 每 50 文件合并登录、device flow 与 runs 轮询对回环 HTTP 真跑）、F11、F12 全部。
-- ✗ 未实现（0 项功能缺口）；◐ 明确简化（1 处）：①F02 Starter 用纯 CSS 变量 + `prefers-color-scheme` 实现明暗主题（不依赖 Dart Sass，任何 Hugo 版本均可直接构建）；站点自身使用 `.scss` 时仍由 `ensure_dart_sass` 提供 Dart Sass。
+- ✅ 已实现并自动化验证：F01 全部（含 `.pkg` 安装路径与站点按需自动补齐 Dart Sass）、F02 全部（含 Dart Sass Starter）、F03 全部（含端口冲突询问模态）、F04 全部（含 `[[` 页面链接 / `{{` 站点短代码动态补全与参数提示、setext 大纲）、F05 全部（文件夹递归导入、拖图按指针落点插入）、F06–F08 全部、F09 全部（10 类检查修复 + workflow 冲突双向 + 4 项 GitHub 只读 finding）、F10 全部逻辑层（取消终止子进程、FTP 每 50 文件合并登录、device flow 与 runs 轮询对回环 HTTP 真跑）、F11、F12 全部。
+- ✗ 未实现（0 项功能缺口）；◐ 明确简化（0 处）。
+- 第六轮（2026-12-30）关闭最后 1 处简化：Starter 改用 SCSS + Dart Sass（真实装 Sass 2.3.0 并构建通过）。同一轮借助本机 Aqua 会话做了实机界面验收（docs/acceptance/screenshots/ 7 张真实窗口/横幅截图），发现并修复 Split/模板预览 iframe 被 CSP + ATS 拦截的缺陷（verify.sh 1b 守卫）；真实弹出通知横幅；真实访问 github.com OAuth 端点取得 404 应答。
 - 第五轮（2026-12-30）关闭前一轮 4 处简化中的 3 处：`.pkg` 安装（`pkgbuild` 现造包 + 真实 0.173.2 `.pkg` 双重验证解包与执行）、短代码参数提示、拖图按指针落点。另据官方发布实测补上 Hugo 0.170+ 变更适配：取消 extended 版、仅发 `.pkg`、SCSS 必须 Dart Sass，故在所有 Hugo 调用点注入 PATH 并在需要时自动下载 Dart Sass（同时修复官方资产命名连字符、缺失 checksums 时改用 API digest、以及 Dart Sass 归档须整目录安装而非只拷 `sass` 启动脚本三处实测缺陷）。
-- 外网未实测（诚实标注）：真实 GitHub OAuth App 的设备码授权、真实仓库的 Actions runs、真实 SFTP/FTP 服务器（本轮已用本地回环 HTTP 服务 + 真实 curl 跑通 device flow 与 runs 轮询协议层；SFTP/FTP 以单测 + 本地裸仓 + curl file:// 批量实测替代）；本机无显示器会话，窗口截图不可得，界面以 UI 心跳 + URL scheme + curl 冒烟验证。
+- 外网未实测（诚实标注）：真实 GitHub OAuth App 的设备码授权（缺少已注册 client id 与账号授权）、真实仓库的 Actions runs、真实 SFTP/FTP 服务器（本轮已用本地回环 HTTP 服务 + 真实 curl 跑通 device flow 与 runs 轮询协议层，并对真实 github.com OAuth 端点做 404 探测；SFTP/FTP 以单测 + 本地裸仓 + curl file:// 批量实测替代）。窗口截图与原生通知已在真实 Aqua 会话中取得并截图（见上方第六轮与 screenshots/）。

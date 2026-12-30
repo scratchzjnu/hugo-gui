@@ -40,7 +40,7 @@ pub const FILES: &[(&str, &str)] = &[
     ("layouts/partials/header.html", include_str!("../../starter/layouts/partials/header.html")),
     ("layouts/partials/footer.html", include_str!("../../starter/layouts/partials/footer.html")),
     ("layouts/partials/search.html", include_str!("../../starter/layouts/partials/search.html")),
-    ("static/css/style.css", include_str!("../../starter/static/css/style.css")),
+    ("assets/css/main.scss", include_str!("../../starter/assets/css/main.scss")),
     ("static/js/app.js", include_str!("../../starter/static/js/app.js")),
     ("static/favicon.svg", include_str!("../../starter/static/favicon.svg")),
 ];
@@ -97,9 +97,16 @@ mod tests {
     #[test]
     fn starter_files_cover_every_feature_area() {
         let paths: Vec<&str> = FILES.iter().map(|(p, _)| *p).collect();
-        for expected in ["layouts/404.html", "layouts/index.json", "layouts/index.llms.txt", "layouts/partials/seo.html", "static/js/app.js", "static/css/style.css", "layouts/partials/search.html"] {
+        for expected in ["layouts/404.html", "layouts/index.json", "layouts/index.llms.txt", "layouts/partials/seo.html", "static/js/app.js", "assets/css/main.scss", "layouts/partials/search.html"] {
             assert!(paths.contains(&expected), "missing starter file {expected}");
         }
+        // The Starter stylesheet is SCSS compiled through Hugo Pipes with Dart Sass,
+        // matching HugoKit's Starter rather than shipping a pre-built static sheet.
+        let scss = FILES.iter().find(|(p, _)| *p == "assets/css/main.scss").map(|(_, b)| *b).unwrap();
+        assert!(scss.contains("@mixin dark-palette") && scss.contains("#{$accent}"));
+        let head = FILES.iter().find(|(p, _)| *p == "layouts/partials/head.html").map(|(_, b)| *b).unwrap();
+        assert!(head.contains("css.Sass") && head.contains(r#""transpiler" "dartsass""#), "head must compile SCSS via Hugo Pipes");
+        assert!(!FILES.iter().any(|(p, _)| p.starts_with("static/css")), "no pre-built static css in the Starter");
         assert!(CONFIG_TEMPLATE.contains("enableRobotsTXT = true"));
         assert!(CONFIG_TEMPLATE.contains("[outputFormats.LLMS]"));
     }

@@ -383,6 +383,12 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "manual: posts a real banner through Notification Center (needs a desktop session)"]
+    fn posts_a_real_notification_banner() {
+        post_notification("HugoKit RS", "notification path verification").expect("osascript display notification");
+    }
+
+    #[test]
     fn notification_toggles_gate_events() {
         let mut n = NotificationSettings::default();
         assert!(event_enabled(&n, NotifyEvent::ServerStarted));

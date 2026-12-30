@@ -65,13 +65,25 @@ pub struct DeviceCode {
 }
 
 fn curl_post(url: &str, body: &str, content_type: &str) -> Result<String> {
+    // No --fail: GitHub answers OAuth errors with a JSON body (e.g. `{"error":"Not Found"}`
+    // for an unknown client id) and we want that message, not just curl's exit status.
     let out = Command::new("/usr/bin/curl")
-        .args(["--fail", "--silent", "--show-error", "--max-time", "30", "-X", "POST", "-H", "Accept: application/json", "-H", &format!("Content-Type: {content_type}"), "-d", body, url])
+        .args([
+            "--silent", "--show-error", "--max-time", "30", "--write-out", "\n%{http_code}",
+            "-X", "POST", "-H", "Accept: application/json",
+            "-H", &format!("Content-Type: {content_type}"), "-d", body, url,
+        ])
         .output()?;
     if !out.status.success() {
         return Err(AppError::Network(format!("GitHub request failed: {}", String::from_utf8_lossy(&out.stderr))));
     }
-    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let (payload, code) = text.rsplit_once('\n').unwrap_or(("", text.as_str()));
+    let code = code.trim();
+    if !code.starts_with('2') {
+        return Err(AppError::Network(format!("GitHub returned HTTP {code}: {payload}")));
+    }
+    Ok(payload.to_string())
 }
 
 /// API origin. Production always talks to api.github.com; tests may point it at a
@@ -436,6 +448,38 @@ pub fn check_live(url: &str) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn curl_post_surfaces_the_http_error_body() {
+        // Loopback server answering like github.com does for an unknown client id.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 2048];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: 21\r\nConnection: close\r\n\r\n{\"error\":\"Not Found\"}");
+            }
+        });
+        let err = curl_post(&format!("http://{addr}/login/device/code"), "client_id=bad", "application/x-www-form-urlencoded").unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("HTTP 404") && msg.contains("Not Found"), "got {msg}");
+        handle.join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "network: calls the real github.com OAuth endpoint with a placeholder client id"]
+    fn real_github_device_endpoint_rejects_unknown_client() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        std::env::set_var("HUGOKIT_GITHUB_CLIENT_ID", "00000000000000000000");
+        let err = start_device_flow().unwrap_err();
+        std::env::remove_var("HUGOKIT_GITHUB_CLIENT_ID");
+        let msg = err.to_string();
+        // github.com itself answered (404 for an unregistered app), proving the request path
+        // reaches the real OAuth endpoint and the answer is decoded into a readable error.
+        assert!(msg.contains("HTTP 404") && msg.contains("Not Found"), "unexpected reply: {msg}");
+    }
 
     #[test]
     fn token_only_for_canonical_github() {

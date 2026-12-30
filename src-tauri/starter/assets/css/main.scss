@@ -1,27 +1,37 @@
+// HugoKit Starter stylesheet (compiled by Hugo Pipes with Dart Sass).
+$accent: #e4572e;
+$bg: #ffffff;
+$fg: #1c1c1e;
+$muted: #6b7280;
+$card: #f6f6f7;
+$border: #e5e7eb;
+
+$dark-bg: #111214;
+$dark-fg: #f2f2f4;
+$dark-muted: #9ca3af;
+$dark-card: #1b1d21;
+$dark-border: #2c2f36;
+
+@mixin dark-palette {
+  --bg: #{$dark-bg};
+  --fg: #{$dark-fg};
+  --muted: #{$dark-muted};
+  --card: #{$dark-card};
+  --border: #{$dark-border};
+}
+
 :root {
-  --accent: #e4572e;
-  --bg: #ffffff;
-  --fg: #1c1c1e;
-  --muted: #6b7280;
-  --card: #f6f6f7;
-  --border: #e5e7eb;
+  --accent: #{$accent};
+  --bg: #{$bg};
+  --fg: #{$fg};
+  --muted: #{$muted};
+  --card: #{$card};
+  --border: #{$border};
 }
 @media (prefers-color-scheme: dark) {
-  :root[data-theme="auto"] {
-    --bg: #111214;
-    --fg: #f2f2f4;
-    --muted: #9ca3af;
-    --card: #1b1d21;
-    --border: #2c2f36;
-  }
+  :root[data-theme="auto"] { @include dark-palette; }
 }
-:root[data-theme="dark"] {
-  --bg: #111214;
-  --fg: #f2f2f4;
-  --muted: #9ca3af;
-  --card: #1b1d21;
-  --border: #2c2f36;
-}
+:root[data-theme="dark"] { @include dark-palette; }
 * { box-sizing: border-box; }
 html { color-scheme: light dark; }
 body {
