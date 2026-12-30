@@ -70,6 +70,7 @@ fn curl_post(url: &str, body: &str, content_type: &str) -> Result<String> {
     let out = Command::new("/usr/bin/curl")
         .args([
             "--silent", "--show-error", "--max-time", "30", "--write-out", "\n%{http_code}",
+            "--retry", "3", "--retry-delay", "2", "--retry-all-errors",
             "-X", "POST", "-H", "Accept: application/json",
             "-H", &format!("Content-Type: {content_type}"), "-d", body, url,
         ])
@@ -117,7 +118,10 @@ pub fn client_id() -> Result<String> {
 
 /// Start the GitHub OAuth device flow (scopes: repo, workflow).
 pub fn start_device_flow() -> Result<DeviceCode> {
-    let cid = client_id()?;
+    start_device_flow_with(&client_id()?)
+}
+
+fn start_device_flow_with(cid: &str) -> Result<DeviceCode> {
     let body = format!("client_id={cid}&scope=repo%20workflow");
     let text = curl_post(&format!("{}/login/device/code", oauth_base()), &body, "application/x-www-form-urlencoded")?;
     let v: Value = serde_json::from_str(&text).map_err(|e| AppError::Network(format!("device code parse: {e}")))?;
@@ -132,7 +136,10 @@ pub fn start_device_flow() -> Result<DeviceCode> {
 
 /// One device-flow poll; returns the token without persisting it.
 fn poll_device_token_raw(device: &DeviceCode) -> Result<Option<String>> {
-    let cid = client_id()?;
+    poll_device_token_with(&client_id()?, device)
+}
+
+fn poll_device_token_with(cid: &str, device: &DeviceCode) -> Result<Option<String>> {
     let body = format!("client_id={cid}&device_code={}&grant_type=urn:ietf:params:oauth:grant-type:device_code", device.device_code);
     let text = curl_post(&format!("{}/login/oauth/access_token", oauth_base()), &body, "application/x-www-form-urlencoded")?;
     let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
@@ -234,6 +241,9 @@ fn run_git(dir: &Path, args: &[&str]) -> Result<String> {
 }
 
 pub const WORKFLOW_PATH: &str = ".github/workflows/hugo-deploy.yml";
+/// File name GitHub's runs API accepts as the workflow id; must be the file name of
+/// `WORKFLOW_PATH` (asserted by a unit test).
+pub const WORKFLOW_FILE_NAME: &str = "hugo-deploy.yml";
 pub const WORKFLOW_MARKER: &str = "Managed by HugoKit RS";
 
 /// Prepare the folder for a GitHub Pages target: git init, origin, .gitignore, baseURL, workflow, Pages on.
@@ -421,12 +431,21 @@ pub fn publish_github_pages(site_root: &Path, target: &GitHubPagesTarget, token:
     }
 }
 
-/// Poll the newest Actions run for `sha` until it completes or attempts run out.
+/// Poll the newest run of the workflow HugoKit manages (`hugo-deploy.yml`) for `sha` until
+/// it completes or attempts run out.
 /// Returns "success", "failed (…)", or "no run found".
 pub fn poll_workflow_run(repo: &str, sha: &str, token: &str, attempts: u32, interval: Duration) -> Result<String> {
+    poll_workflow_run_for(repo, WORKFLOW_FILE_NAME, sha, token, attempts, interval)
+}
+
+/// Same as `poll_workflow_run` for an explicit workflow file name. GitHub's unfiltered
+/// `actions/runs?head_sha=` mixes every workflow on the commit, so on a repository with
+/// other CI workflows the first run is not necessarily the Hugo deploy — the workflow-scoped
+/// endpoint keeps the reported status about our deploy only.
+pub fn poll_workflow_run_for(repo: &str, workflow_file: &str, sha: &str, token: &str, attempts: u32, interval: Duration) -> Result<String> {
     let mut run_status = String::from("no run found");
     for attempt in 0..attempts {
-        let runs = github_api("GET", &format!("/repos/{repo}/actions/runs?head_sha={sha}&per_page=5"), token)?;
+        let runs = github_api("GET", &format!("/repos/{repo}/actions/workflows/{workflow_file}/runs?head_sha={sha}&per_page=5"), token)?;
         if let Some(run) = runs["workflow_runs"].as_array().and_then(|a| a.first()) {
             let status = run["status"].as_str().unwrap_or("");
             let conclusion = run["conclusion"].as_str().unwrap_or("");
@@ -485,6 +504,24 @@ mod tests {
         let msg = err.to_string();
         // github.com itself answered (404 for an unregistered app), proving the request path
         // reaches the real OAuth endpoint and the answer is decoded into a readable error.
+        assert!(msg.contains("HTTP 404") && msg.contains("Not Found"), "unexpected reply: {msg}");
+    }
+
+    #[test]
+    #[ignore = "network: polls the real github.com access_token endpoint with a placeholder client id"]
+    fn real_github_access_token_endpoint_rejects_unknown_client() {
+        // The polling leg of the device flow (POST /login/oauth/access_token) with the same
+        // body shape the app sends: github.com answers 404 for an unregistered app, proving
+        // the poll request reaches the real token endpoint and its reply is decoded.
+        let device = DeviceCode {
+            device_code: "0".repeat(40),
+            user_code: "AAAA-BBBB".into(),
+            verification_uri: "https://github.com/login/device".into(),
+            interval: 5,
+            expires_in: 900,
+        };
+        let err = poll_device_token_with("00000000000000000000", &device).unwrap_err();
+        let msg = err.to_string();
         assert!(msg.contains("HTTP 404") && msg.contains("Not Found"), "unexpected reply: {msg}");
     }
 
@@ -644,6 +681,33 @@ mod tests {
         std::env::remove_var("HUGOKIT_GITHUB_API_BASE");
         handle.join().unwrap();
         assert_eq!(status.unwrap(), "success");
+    }
+
+    #[test]
+    fn workflow_polling_is_scoped_to_the_managed_workflow_file() {
+        use std::io::{Read, Write};
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(WORKFLOW_PATH.ends_with(WORKFLOW_FILE_NAME));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            let body = r#"{"workflow_runs":[{"status":"completed","conclusion":"success"}]}"#;
+            let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).as_bytes());
+            req
+        });
+        std::env::set_var("HUGOKIT_GITHUB_API_BASE", format!("http://{addr}"));
+        let result = poll_workflow_run("you/blog", "abc123", "tok", 1, Duration::from_millis(1));
+        std::env::remove_var("HUGOKIT_GITHUB_API_BASE");
+        let req = handle.join().unwrap();
+        assert_eq!(result.unwrap(), "success");
+        assert!(
+            req.starts_with("GET /repos/you/blog/actions/workflows/hugo-deploy.yml/runs?head_sha=abc123"),
+            "request was: {req}"
+        );
     }
 
     #[test]

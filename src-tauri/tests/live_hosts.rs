@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hugokit_rs::publish::github::{
-    github_api, keychain_delete, keychain_load, keychain_store, load_github_token, poll_device_token, poll_workflow_run, start_device_flow, KEYCHAIN_ACCOUNT,
+    github_api, keychain_delete, keychain_load, keychain_store, load_github_token, poll_device_token, poll_workflow_run_for, start_device_flow, KEYCHAIN_ACCOUNT,
 };
 use hugokit_rs::publish::manifest::SyncManifest;
 use hugokit_rs::publish::sftp::{publish_with_transport, test_connection, HostTarget, Protocol, SystemTransport, Transport};
@@ -156,28 +156,39 @@ fn publishes_incrementally_to_a_real_ftps_server() {
 #[test]
 #[ignore = "live: calls api.github.com over the network"]
 fn real_github_actions_runs_api_reports_a_real_run() {
-    // Public repo, no token: one real GET against api.github.com.
-    let runs = github_api("GET", "/repos/gohugoio/hugo/actions/runs?per_page=1", "").expect("real api.github.com GET failed");
+    // Public repo, no token. `gohugoio/hugo` runs several workflows, so polling is scoped to
+    // one real workflow file (`image.yml`) — the same way the app scopes to hugo-deploy.yml.
+    let repo = "gohugoio/hugo";
+    let workflow = "image.yml";
+    let runs = github_api("GET", &format!("/repos/{repo}/actions/workflows/{workflow}/runs?per_page=1"), "").expect("real api.github.com GET failed");
     let run = &runs["workflow_runs"][0];
     let sha = run["head_sha"].as_str().expect("workflow_runs[0].head_sha").to_string();
     let status = run["status"].as_str().unwrap_or("").to_string();
     let conclusion = run["conclusion"].as_str().unwrap_or("").to_string();
     assert!(run["id"].as_u64().is_some(), "run id: {run}");
-    println!("newest gohugoio/hugo run: id={} sha={sha} status={status} conclusion={conclusion}", run["id"]);
+    assert_eq!(run["name"], "Build Docker image", "unexpected workflow: {}", run["name"]);
+    println!("newest {repo} {workflow} run: id={} sha={sha} status={status} conclusion={conclusion}", run["id"]);
 
     // A SHA that never ran must come back as "no run found" from the real API.
-    let none = poll_workflow_run("gohugoio/hugo", "0000000000000000000000000000000000000000", "", 1, Duration::from_millis(0)).unwrap();
+    let none = poll_workflow_run_for(repo, workflow, "0000000000000000000000000000000000000000", "", 1, Duration::from_millis(0)).unwrap();
     assert_eq!(none, "no run found");
 
     if status == "completed" {
-        let polled = poll_workflow_run("gohugoio/hugo", &sha, "", 2, Duration::from_secs(1)).unwrap();
+        let polled = poll_workflow_run_for(repo, workflow, &sha, "", 2, Duration::from_secs(1)).unwrap();
         let expected = if conclusion == "success" { "success".to_string() } else { format!("failed ({conclusion})") };
         assert_eq!(polled, expected);
     } else {
-        // Still running: polling one attempt must not claim completion.
-        let polled = poll_workflow_run("gohugoio/hugo", &sha, "", 1, Duration::from_millis(0)).unwrap();
+        // Still running: one polling attempt must not claim completion.
+        let polled = poll_workflow_run_for(repo, workflow, &sha, "", 1, Duration::from_millis(0)).unwrap();
         assert_eq!(polled, "no run found", "an in-progress run is reported as unresolved");
     }
+
+    // The default entry point is pinned to the workflow file the app writes.
+    assert_eq!(hugokit_rs::publish::github::WORKFLOW_FILE_NAME, "hugo-deploy.yml");
+
+    // A workflow file that does not exist: the real API answers 404 and the error surfaces.
+    let err = github_api("GET", &format!("/repos/{repo}/actions/workflows/no-such-workflow-xyz.yml/runs?per_page=1"), "").unwrap_err().to_string();
+    assert!(err.contains("404"), "unexpected error: {err}");
 }
 
 #[test]

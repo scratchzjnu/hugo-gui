@@ -8,8 +8,8 @@
 
 | 检查 | 命令 | 结果 |
 | --- | --- | --- |
-| 单元测试 | `cd src-tauri && cargo test --lib` | 120 passed, 0 failed, 5 ignored（5 个 `#[ignore]` 手动测试全部已在本机跑通：真实 `.pkg` 解包、Dart Sass 联网下载安装、Dart Sass 装到系统 Hugo 旁、真实 GitHub OAuth 端点 404 探测、真实通知横幅） |
-| 实机联外/联远端测试（opt-in） | `HUGOKIT_LIVE_PYTHON=<venv python> scripts/live-hosts/run.sh`（即 `cargo test --test live_hosts -- --ignored`） | 4 passed：真实 SFTP 服务器增量发布、真实显式 TLS FTP 服务器增量发布（含 53 文件分批）、真实 `api.github.com` Actions run 轮询、真实登录钥匙串 token 往返；第 5 个 `github_device_flow_authorizes_a_real_account` 保留为人工验收（见 §4） |
+| 单元测试 | `cd src-tauri && cargo test --lib` | 121 passed, 0 failed, 6 ignored（6 个 `#[ignore]` 手动测试全部已在本机跑通：真实 `.pkg` 解包、Dart Sass 联网下载安装、Dart Sass 装到系统 Hugo 旁、真实 GitHub OAuth 两端点 404 探测（设备码 + 轮询腿）、真实通知横幅） |
+| 实机联外/联远端测试（opt-in） | `HUGOKIT_LIVE_PYTHON=<venv python> scripts/live-hosts/run.sh`（即 `cargo test --test live_hosts -- --ignored`）；另有 `cargo test --lib publish::github::tests::real_github -- --ignored`（真实 OAuth 两端点） | 4 passed：真实 SFTP 服务器增量发布、真实显式 TLS FTP 服务器增量发布（含 53 文件分批）、真实 `api.github.com` Actions run 轮询、真实登录钥匙串 token 往返；第 5 个 `github_device_flow_authorizes_a_real_account` 保留为人工验收（见 §4） |
 | 集成测试（真实 Hugo） | `cargo test --test integration` | 4 passed（探测、Starter 建站并构建、隔离 Check 评分、Server 起停 + HTTP 探活） |
 | 资源回归测试 | `cargo test --test tray_icon_decode` | 1 passed（内嵌托盘 PNG 解码为 22×22 RGBA） |
 | Lint | `cargo clippy --all-targets` | 0 warning |
@@ -17,7 +17,7 @@
 | 前端产物 | `npm run build` | `ui/dist` 生成（JS ≈ 92.9 KB，CSS ≈ 9.8 KB） |
 | 前端单测 | `cd ui && npm test` | 12 passed（`tests/complete.test.mjs` 9：`[[` 页面链接、`{{` 站点短代码/内置短代码/模板片段、短代码参数提示、relref 归一化、接受与光标位；`tests/drop.test.mjs` 3：拖放坐标换算、光标范围换算、按落点插入） |
 
-单测分布（2026-12-30 第七轮补充后，共 125 = 120 passed + 5 ignored）：app 20（platform 5 含 1 ignored / update 5 / urlscheme 5 / reference 2 / diagnostics 1 / qr 2）、check 18（fixes 12 / health 6）、config 6、content 21（frontmatter 4 / media 4 / pages 13 含 op_tests 5）、domain 11（paths 2 / site 3 / snapshot 4 / starter 2）、hugo 23（command 4 / detect 3 / install 10 含 2 ignored / log 2 / server 2）、publish 28（cancel 2 / github 11 含 1 ignored / manifest 4 / sftp 8 / tests 2）；另 `tests/live_hosts.rs` 5 个 `#[ignore]` 实机测试（4 个经 run.sh 自动执行通过）。
+单测分布（2026-12-30 第七轮补充后，共 127 = 121 passed + 6 ignored）：app 20（platform 5 含 1 ignored / update 5 / urlscheme 5 / reference 2 / diagnostics 1 / qr 2）、check 18（fixes 12 / health 6）、config 6、content 21（frontmatter 4 / media 4 / pages 13 含 op_tests 5）、domain 11（paths 2 / site 3 / snapshot 4 / starter 2）、hugo 23（command 4 / detect 3 / install 10 含 2 ignored / log 2 / server 2）、publish 29（cancel 2 / github 13 含 2 ignored / manifest 4 / sftp 8 / tests 2）；另 `tests/live_hosts.rs` 5 个 `#[ignore]` 实机测试（4 个经 run.sh 自动执行通过）。
 
 逐条功能对照见 `docs/acceptance/PARITY.md`（F01–F12 每条目 → 代码位置 + 守护测试）。
 
@@ -126,15 +126,17 @@ ALL GREEN
 | --- | --- | --- |
 | 真实 SFTP 增量发布 | 应用 `SystemTransport`（密钥文件、`StrictHostKeyChecking=accept-new`）→ 本地 SFTP 服务：首传 4 文件（含 `posts/hello/index.html` 嵌套目录、`.htaccess`）→ 二次 0 上传 → 改 1 删 1 增 1 深层页 → 持久化 manifest 重载后再跑 0 上传；`test_connection` 同路 | `publishes_incrementally_to_a_real_sftp_server` ok |
 | 真实 FTPS 增量发布 | 应用 `SystemTransport`（`--ssl-reqd --tlsv1.2`，自签 CA 经 `CURL_CA_BUNDLE` 真实校验，未禁用校验）→ 本地 FTPS 服务：同样三阶段增量 + 单文件非批处理 + 53 文件批量（跨 2 次登录）全部落盘 | `publishes_incrementally_to_a_real_ftps_server` ok |
-| 真实 GitHub Actions run 轮询 | 无 token（公共只读）直连 `api.github.com/repos/gohugoio/hugo/actions/runs`，取最新 run（id 52711229010，sha `80cf61df…`，completed/success）交 `poll_workflow_run`；另测不存在 sha | `real_github_actions_runs_api_reports_a_real_run` ok（`success` / `no run found`） |
+| 真实 GitHub Actions run 轮询 | 无 token（公共只读）直连 `api.github.com`：按 workflow 作用域取 `gohugoio/hugo` 的 `image.yml` 最新 run（id 52735837339，completed/success）交 `poll_workflow_run_for`；另测不存在 sha（`no run found`）与不存在 workflow 文件（真实 404） | `real_github_actions_runs_api_reports_a_real_run` ok（`success` / `no run found` / 404） |
 | 真实登录钥匙串 token 往返 | 应用 `keychain_store/load/delete` 对真实登录钥匙串：写入 → 读回 → `-U` 轮换 → 删除，用一次性账号 `hugokit-live-test-token`，不触碰 `github-token` 项 | `keychain_round_trips_the_github_token` ok |
+| 真实 GitHub OAuth 两条腿的端点应答 | 设备码腿 `POST github.com/login/device/code` 与轮询腿 `POST github.com/login/oauth/access_token`（与正式轮询同 body）用占位 client id 各打一次真实端点 | `real_github_device_endpoint_rejects_unknown_client`、`real_github_access_token_endpoint_rejects_unknown_client` 均 ok：`HTTP 404 Not Found` 且错误体解码正确 |
 
 **实机发现并修复的缺陷（均加回归测试/守卫）**：
 
 1. **macOS `sftp` 没有 `mkdir -p`**：`ensure_dir` 原发 `- mkdir -p <dir>`，OpenSSH 9.9p2 回 `mkdir: Invalid flag -p`，`-` 前缀只静默错误并不建目录，任何嵌套路径的 `put` 都会失败（真实 Hugo 产物含 `posts/hello/index.html` 这类路径）。修复：`sftp_mkdir_batch` 按路径分量逐级 `- mkdir`；测试 `mkdir_batch_creates_each_component_without_gnu_p_flag`。
 2. **FTP 删除必然报失败**：原实现 `curl -Q "DELE 文件" <文件URL> --head`，DELE 成功后对已删文件的 HEAD 得 `curl (78) The file does not exist`，退出码非零 → 计入 `failed_deletes`、manifest 永不清理，每次发布重复失败。修复：`ftp_delete_target` 让 DELE 后访问父目录列表；服务端答 550/no such file 视为已删（幂等重试）；测试 `ftp_delete_points_curl_at_the_parent_directory`。
 3. **SFTP 主机密钥写进用户 `~/.ssh/known_hosts`**：改为应用自有 `~/Library/Application Support/hugokit-rs/known_hosts`（`known_hosts_file`，`HUGOKIT_KNOWN_HOSTS` 可覆盖）；实跑前后 `~/.ssh/known_hosts` 的 sha 与 mtime 不变；测试 `known_hosts_lives_in_the_app_support_directory`。
-4. **`github_api` 无 token 也发 `Authorization: Bearer`（空值）且无重试**：改为空 token 不发该头（公共只读端点可用），并加 `--retry 3 --retry-delay 2`（首次实跑经本机代理遇瞬时 502，重试后成功）。
+4. **`github_api` 无 token 也发 `Authorization: Bearer`（空值）且无重试**：改为空 token 不发该头（公共只读端点可用），并加 `--retry 3 --retry-delay 2`（首次实跑经本机代理遇瞬时 502，重试后成功）。 `curl_post`（设备码/轮询）同加 `--retry 3 --retry-delay 2 --retry-all-errors`。
+5. **Actions run 轮询不分 workflow**：实跑遇到同一提交并行两个 workflow（Test in_progress / Build Docker image completed），`actions/runs?head_sha=` 返回的是所有 workflow 的混合列表，首条未必是 Hugo 部署（会报错对象或假超时）。改为 workflow 作用域轮询 `poll_workflow_run_for`（`/repos/{repo}/actions/workflows/hugo-deploy.yml/runs?head_sha=`），`poll_workflow_run` 固定用 `WORKFLOW_FILE_NAME`；`workflow_polling_is_scoped_to_the_managed_workflow_file` 断言实际请求路径。
 
 **仍需人工的一项**：真实 GitHub OAuth App 的设备码授权。设备码只发给已注册的 OAuth App，批准须账号持有人在浏览器完成，本机没有 `HUGOKIT_GITHUB_CLIENT_ID`。已备好人工验收命令：`HUGOKIT_GITHUB_CLIENT_ID=<client id> cargo test --test live_hosts -- --ignored github_device_flow_authorizes_a_real_account --nocapture`，依次执行应用自身的 `start_device_flow`（打印 user code 与 `https://github.com/login/device`）→ `poll_device_token`（写入 Keychain）→ `github_api GET /user` 确认登录名。授权之后的推送与写入 workflow 同需该 token。
 
@@ -169,7 +171,7 @@ ALL GREEN
 | Sparkle 式自动替换安装 | 部分 | 改为"检查→release notes→确认→下载 DMG 并打开"，由用户拖入 Applications；未签名应用不能静默自更 |
 | Sparkle appcast / 系统画像禁用 | 符合 | 更新检查仅带通用 User-Agent，无任何设备或用户标识 |
 
-第三轮关闭了原列 6 项未闭环；第四轮关闭「统计」中 5 项；第五轮关闭剩余 4 处简化中的 3 处并为 Hugo 0.170+ 变更补齐 Dart Sass 注入与按需下载；第六轮关闭最后 1 处简化（Starter 改用 SCSS + Dart Sass，真实 Sass 2.3.0 装入并构建通过），并以真实窗口截图完成界面验收、修复 Split 预览 iframe 被 CSP+ATS 拦截的缺陷、实测原生通知横幅与真实 GitHub OAuth 端点 404。第七轮把剩余「需外网/远端」项实做：真实 `api.github.com` Actions run 轮询、真实 SFTP 与显式 TLS FTP 服务器上的增量发布、真实登录钥匙串 token 往返，均通过并修掉 4 个实机缺陷（§2.7），`verify.sh` 增 1c 步守卫技能包配置。现 **未实现功能缺口 0 项、明确简化 0 处**；唯一未执行项是需账号持有人在浏览器批准的真实 GitHub OAuth 设备码授权（人工验收命令已备），逐条列在 `PARITY.md` 末尾「统计」。
+第三轮关闭了原列 6 项未闭环；第四轮关闭「统计」中 5 项；第五轮关闭剩余 4 处简化中的 3 处并为 Hugo 0.170+ 变更补齐 Dart Sass 注入与按需下载；第六轮关闭最后 1 处简化（Starter 改用 SCSS + Dart Sass，真实 Sass 2.3.0 装入并构建通过），并以真实窗口截图完成界面验收、修复 Split 预览 iframe 被 CSP+ATS 拦截的缺陷、实测原生通知横幅与真实 GitHub OAuth 端点 404。第七轮把剩余「需外网/远端」项实做：真实 `api.github.com` Actions run 轮询、真实 SFTP 与显式 TLS FTP 服务器上的增量发布、真实登录钥匙串 token 往返，均通过并修掉 5 个实机缺陷（§2.7），`verify.sh` 增 1c 步守卫技能包配置。现 **未实现功能缺口 0 项、明确简化 0 处**；唯一未执行项是需账号持有人在浏览器批准的真实 GitHub OAuth 设备码授权（人工验收命令已备），逐条列在 `PARITY.md` 末尾「统计」。
 
 ## 5. 打包
 
