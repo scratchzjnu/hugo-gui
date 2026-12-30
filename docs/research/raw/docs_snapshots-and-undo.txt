@@ -1,0 +1,60 @@
+URL: https://hugokit.com/docs/snapshots-and-undo/
+
+Working in the app
+History and undo
+See what HugoKit has changed in a site, file by file, and restore one file or the whole change.
+Last updated
+23 December 2026
+HugoKit keeps a snapshot of a file from before each change it makes to it.
+Site › History
+lists the changes, shows each as a diff and puts the files back.
+When a snapshot is taken
+HugoKit takes one before it:
+saves a page
+or changes its front matter, also for several pages at once
+renames, moves or deletes a page
+, or adds images to it
+saves the config
+, or sets another theme
+applies a fix
+from Check or Publish
+renames a tag or category
+across the site
+renames a file in Media
+that pages link to
+If the snapshot fails, HugoKit does not write the file.
+Files you add, move or trash in Media are not in History.
+Undo
+in Media takes that back.
+Snapshots cover what
+HugoKit
+writes. Edits you make in another editor never pass through the app, so use your git history for those.
+Where snapshots live
+Snapshots are stored under HugoKit’s Application Support directory, outside the project and repository.
+Every change is a diff
+Each entry in
+Site › History
+unfolds file by file: additions green, removals red. Long diffs are truncated in the view;
+Copy Diff
+always gives you the whole thing.
+For a single page,
+Versions
+in the inspector shows the same copies beside the text. See
+Earlier versions
+.
+Undo works on two levels
+Undo File
+– restore a single file to how it was before that one change, and leave the rest alone.
+Restore
+– roll back everything the change covered, behind a confirmation.
+Before restoring, HugoKit takes a snapshot of the current files. A restore can therefore be reversed.
+Per-site settings
+At the top of History, two controls, per site:
+Keep copies
+– turn it off, and HugoKit writes straight through with no snapshots kept.
+The number of copies per file
+– 50 unless you change it. A snapshot is removed only when every file it contains has newer copies beyond the limit.
+What this is not
+Snapshots cover only writes made by HugoKit. They do not replace Git history or a backup of the project.
+All docs
+Something missing? Email me.

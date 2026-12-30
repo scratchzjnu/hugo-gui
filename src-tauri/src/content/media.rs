@@ -1,0 +1,236 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde::{Deserialize, Serialize};
+use walkdir::WalkDir;
+
+use crate::domain::paths::safe_join;
+use crate::domain::snapshot::SnapshotStore;
+use crate::domain::{AppError, Result};
+
+pub const MEDIA_EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "heic", "heif",
+    "mp4", "mov", "webm", "mp3", "m4a", "wav", "ogg", "pdf",
+];
+pub const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "heic", "heif"];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaItem {
+    pub path: String,
+    pub name: String,
+    pub album: String,
+    pub kind: String,
+    pub size: u64,
+    pub is_image: bool,
+}
+
+fn ext_of(p: &Path) -> String {
+    p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase()
+}
+
+pub fn scan_media(site_root: &Path) -> Result<Vec<MediaItem>> {
+    let mut items = Vec::new();
+    for root_name in ["content", "static", "assets"] {
+        let root = site_root.join(root_name);
+        if !root.exists() { continue; }
+        let safe = safe_join(site_root, Path::new(root_name))?;
+        for entry in WalkDir::new(&safe)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|e| !e.file_name().to_string_lossy().starts_with('.'))
+            .filter_map(|e| e.ok())
+        {
+            if !entry.file_type().is_file() { continue; }
+            let ext = ext_of(entry.path());
+            if !MEDIA_EXTENSIONS.contains(&ext.as_str()) { continue; }
+            let rel = entry.path().strip_prefix(site_root).unwrap_or(entry.path());
+            let rel_str = rel.to_string_lossy().to_string();
+            let album = if root_name == "content" {
+                rel.parent()
+                    .and_then(|p| p.strip_prefix("content").ok())
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "(shared)".into())
+            } else {
+                rel.parent()
+                    .and_then(|p| p.strip_prefix(root_name).ok())
+                    .map(|p| format!("{root_name}/{}", p.to_string_lossy()))
+                    .unwrap_or_else(|| root_name.to_string())
+            };
+            let kind = if IMAGE_EXTENSIONS.contains(&ext.as_str()) { "image" } else { "file" };
+            items.push(MediaItem {
+                path: rel_str,
+                name: entry.path().file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+                album,
+                kind: kind.to_string(),
+                size: entry.metadata().map(|m| m.len()).unwrap_or(0),
+                is_image: kind == "image",
+            });
+        }
+    }
+    items.sort_by(|a, b| a.album.cmp(&b.album).then_with(|| a.path.cmp(&b.path)));
+    Ok(items)
+}
+
+/// Convert HEIC to JPEG using macOS `sips`; return the converted path.
+pub fn convert_heic_to_jpeg(path: &Path) -> Result<PathBuf> {
+    if ext_of(path) != "heic" && ext_of(path) != "heif" {
+        return Ok(path.to_path_buf());
+    }
+    let jpeg = path.with_extension("jpg");
+    let out = Command::new("/usr/bin/sips")
+        .args(["-s", "format", "jpeg", path.to_str().unwrap_or(""), "--out", jpeg.to_str().unwrap_or("")])
+        .output()?;
+    if !out.status.success() {
+        return Err(AppError::Command {
+            cmd: "sips".into(),
+            message: String::from_utf8_lossy(&out.stderr).to_string(),
+        });
+    }
+    Ok(jpeg)
+}
+
+/// Place an added file, skipping duplicates and numbering collisions.
+pub fn add_media_file(site_root: &Path, source: &Path, rel_dir: &str) -> Result<String> {
+    let safe_dir = safe_join(site_root, Path::new(rel_dir))?;
+    fs::create_dir_all(&safe_dir)?;
+    let source = convert_heic_to_jpeg(source)?;
+    let name = source.file_name().ok_or_else(|| AppError::Invalid("no file name".into()))?;
+    let stem = source.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let ext = source.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_default();
+    let mut target = safe_dir.join(name);
+    let mut n = 1;
+    while target.exists() {
+        if fs::read(&target).ok() == fs::read(&source).ok() {
+            return Ok(target.strip_prefix(site_root).unwrap_or(&target).to_string_lossy().to_string());
+        }
+        target = safe_dir.join(format!("{stem}-{n}.{ext}"));
+        n += 1;
+    }
+    fs::copy(&source, &target)?;
+    Ok(target.strip_prefix(site_root).unwrap_or(&target).to_string_lossy().to_string())
+}
+
+/// Destination for an image dropped into a page's text (ADR-aligned with HugoKit).
+pub fn image_drop_dir(page_rel: &str) -> String {
+    let p = Path::new(page_rel);
+    if p.file_stem().and_then(|s| s.to_str()) == Some("index") {
+        // Leaf bundle: beside page.
+        p.parent().map(|d| d.to_string_lossy().to_string()).unwrap_or_else(|| "content".into())
+    } else {
+        "static/media".to_string()
+    }
+}
+
+/// Rename a media file and update references in pages that use it (single snapshot operation).
+pub fn rename_media(site_root: &Path, from_rel: &str, new_name: &str) -> Result<Vec<String>> {
+    let from = safe_join(site_root, Path::new(from_rel))?;
+    if !from.exists() { return Err(AppError::Invalid("media file not found".into())); }
+    if new_name.contains('/') || new_name.contains('\\') || new_name.is_empty() {
+        return Err(AppError::Invalid("invalid media name".into()));
+    }
+    let to = from.with_file_name(new_name);
+    let to_rel = to.strip_prefix(site_root).unwrap_or(&to).to_string_lossy().to_string();
+    let old_name = from.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+
+    let mut writes: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    let content_dir = site_root.join("content");
+    if content_dir.exists() {
+        for entry in WalkDir::new(&content_dir).into_iter().filter_map(|e| e.ok()) {
+            if !entry.file_type().is_file() { continue; }
+            let ext = ext_of(entry.path());
+            if !["md", "markdown", "html"].contains(&ext.as_str()) { continue; }
+            let text = fs::read_to_string(entry.path())?;
+            if text.contains(&old_name) {
+                let updated = text.replace(&old_name, new_name);
+                let rel = entry.path().strip_prefix(site_root).unwrap_or(entry.path());
+                writes.push((rel.to_path_buf(), updated.into_bytes()));
+            }
+        }
+    }
+    // Write page updates first with a snapshot; then rename the file.
+    let store = SnapshotStore::default();
+    store.write_batch(site_root, &writes, &format!("Rename media {old_name} → {new_name}"))?;
+    fs::rename(&from, &to)?;
+    let mut affected: Vec<String> = writes.iter().map(|(p, _)| p.to_string_lossy().to_string()).collect();
+    affected.push(to_rel);
+    Ok(affected)
+}
+
+pub fn pages_using_media(site_root: &Path, media_rel: &str) -> Result<Vec<String>> {
+    let name = Path::new(media_rel).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let mut found = Vec::new();
+    let content = site_root.join("content");
+    if !content.exists() { return Ok(found); }
+    for entry in WalkDir::new(&content).into_iter().filter_map(|e| e.ok()) {
+        if !entry.file_type().is_file() { continue; }
+        if let Ok(text) = fs::read_to_string(entry.path()) {
+            if text.contains(&name) {
+                found.push(entry.path().strip_prefix(site_root).unwrap_or(entry.path()).to_string_lossy().to_string());
+            }
+        }
+    }
+    Ok(found)
+}
+
+pub fn media_reference(rel: &str) -> String {
+    let name = Path::new(rel).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let ext = ext_of(Path::new(rel));
+    if IMAGE_EXTENSIONS.contains(&ext.as_str()) {
+        format!("![]({name})")
+    } else {
+        format!("[{name}]({name})")
+    }
+}
+
+pub fn taxonomy_counts(site_root: &Path) -> BTreeMap<String, usize> {
+    let mut counts = BTreeMap::new();
+    if let Ok(pages) = crate::content::pages::scan_pages(site_root) {
+        for p in pages {
+            for t in p.tags { *counts.entry(t).or_insert(0) += 1; }
+        }
+    }
+    counts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_drop_dir_distinguishes_bundles() {
+        assert_eq!(image_drop_dir("content/posts/hello/index.md"), "content/posts/hello");
+        assert_eq!(image_drop_dir("content/posts/hello.md"), "static/media");
+    }
+
+    #[test]
+    fn add_media_numbers_collisions_and_skips_duplicates() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("site");
+        fs::create_dir_all(&root).unwrap();
+        let src = dir.path().join("photo.png");
+        fs::write(&src, b"img1").unwrap();
+        let a = add_media_file(&root, &src, "static/media").unwrap();
+        assert_eq!(a, "static/media/photo.png");
+        let b = add_media_file(&root, &src, "static/media").unwrap();
+        assert_eq!(b, "static/media/photo.png"); // duplicate skipped
+        fs::write(&src, b"img2").unwrap();
+        let c = add_media_file(&root, &src, "static/media").unwrap();
+        assert_eq!(c, "static/media/photo-1.png");
+    }
+
+    #[test]
+    fn rename_media_updates_page_refs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("site");
+        fs::create_dir_all(root.join("content")).unwrap();
+        fs::create_dir_all(root.join("static/media")).unwrap();
+        fs::write(root.join("static/media/a.png"), b"img").unwrap();
+        fs::write(root.join("content/p.md"), "+++\ntitle = \"P\"\n+++\n![](a.png)\n").unwrap();
+        let affected = rename_media(&root, "static/media/a.png", "b.png").unwrap();
+        assert_eq!(affected.len(), 2);
+        assert!(fs::read_to_string(root.join("content/p.md")).unwrap().contains("![](b.png)"));
+        assert!(root.join("static/media/b.png").exists());
+    }
+}

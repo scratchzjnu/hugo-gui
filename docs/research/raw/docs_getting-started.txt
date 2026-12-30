@@ -1,0 +1,341 @@
+URL: https://hugokit.com/docs/getting-started/
+
+Start
+Getting started
+Bring an existing Hugo site into HugoKit, or create a new one, and get the local server running.
+Last updated
+23 December 2026
+HugoKit works with the Hugo projects already on your Mac. Add one, start its server, and write in the window or in the editor you already know.
+New to Hugo?
+Your first Hugo site
+covers the same ground as a walkthrough, starting from a Mac with nothing installed.
+What you need
+A Mac running
+macOS 26 (Tahoe) or later
+.
+A Hugo site. If you don’t have one, HugoKit can create it for you.
+Hugo itself is optional. If it isn’t installed, HugoKit installs it during setup.
+Install the app
+Download the DMG from
+hugokit.com
+.
+Open it and drag
+HugoKit
+into your Applications folder.
+Launch it. The app is signed and notarised, so macOS opens it without the “unidentified developer” dialog.
+First launch
+The setup wizard has four steps:
+Welcome
+, Hugo,
+Add Your First Site
+, and
+You’re All Set
+. You can leave it at any point with
+Esc
+, and the middle steps have a
+Skip Setup
+link. To see it again later, choose
+Help › Show Welcome Screen
+.
+Hugo
+HugoKit looks for Hugo in these locations, in order:
+/opt/homebrew/bin/hugo
+/usr/local/bin/hugo
+/usr/bin/hugo
+/home/linuxbrew/.linuxbrew/bin/hugo
+~/.local/bin/hugo
+If none of them is there, it falls back to
+which hugo
+. The Hugo it finds is the one it uses for the server, the checks and publishing.
+When it finds none, you get two options:
+Install Hugo
+– if Homebrew is installed, HugoKit runs
+brew install hugo
+. If it isn’t, HugoKit downloads the latest
+Hugo extended
+release from GitHub, verifies its checksum and
+hugo version
+, and installs it to
+~/.local/bin/hugo
+. A failed or interrupted download leaves an existing Hugo in place.
+I’ll install it myself
+– the step shows the
+brew install hugo
+command and a link to Hugo’s own installation page, plus a
+Retry Detection
+button.
+Hugo extended can compile SCSS by itself, which many themes rely on. For a site that uses Dart Sass instead, HugoKit downloads a verified copy when your Mac has none.
+If Hugo goes missing later, the toolbar says so, and
+Install…
+opens the settings where you can install it.
+Add your first site
+Setup offers three ways to add a site.
+Add Site
+at the bottom of the sidebar (
+⌘O
+) has all four:
+Open Existing Site
+– pick a folder that already holds a Hugo site.
+Import from Git URL
+– paste a repository, and HugoKit clones it and adds it in one step.
+Create New Hugo Site
+– scaffold a fresh one (
+⇧⌘N
+).
+Watch a Folder
+– point HugoKit at a folder of projects and let it find the sites itself.
+Sites can be added or removed at any time. Removing a site from HugoKit does not delete its folder.
+Find your way around
+The sidebar has your sites. The column beside it shows one of three things about the site you select:
+Place
+What’s there
+Shortcut
+Pages
+The site’s pages, with the editor beside them
+⌘1
+Media
+Images, video, audio and PDFs, album by album
+⌘2
+Site
+General, Server, Publishing, Theme, Config, Check and History
+⌘3
+The toolbar has
+Start
+and
+Stop
+, what the server is doing, its address and the log. The
+Publish
+button names the target it sends to.
+Click the site’s name above the column for its overview, a small dashboard with the pages you last wrote on, the drafts, what has changed since the last commit, and how the last check and build went.
+View › All Sites
+(
+⌘0
+) shows every site in one table, with its server, pages, drafts and last publish.
+HugoKit opens on the site you used last, with the page you last edited.
+What counts as a Hugo site
+When you open a folder, HugoKit checks it for a configuration file – any one of these, or a
+config/
+directory:
+hugo.toml    hugo.yaml    hugo.yml    hugo.json
+config.toml  config.yaml  config.yml  config.json
+Without one, the folder is rejected. With one, HugoKit also looks for at least one of
+content/
+,
+layouts/
+,
+themes/
+,
+archetypes/
+and
+static/
+. If the config is there but none of those folders are, the site is added with a “Config found, but looks incomplete” warning rather than being turned away.
+Watch a folder
+If you keep your projects in one place – say
+~/Developer
+–
+Watch a Folder
+is quicker than adding sites one by one. HugoKit scans up to three levels deep, adds every folder that holds a Hugo config file, and skips the ones that never contain a site of their own:
+public
+,
+resources
+,
+themes
+,
+archetypes
+,
+.git
+,
+node_modules
+,
+.build
+and
+vendor
+.
+The scan looks for one of the files above. Add a site that only has a
+config/
+directory with
+Open Existing Site
+.
+The folder is scanned again when the app starts, so a site you create later shows up on its own.
+Scan Now
+in
+Settings › Sites
+does it on demand.
+Create a new site
+Create New Site
+(
+⇧⌘N
+) asks for a name and a location, and gives you two templates:
+HugoKit Starter
+– creates a home page, 404 page,
+robots.txt
+, sitemap, RSS feed, SEO partial and light/dark styles. Optional sections include a sample blog, projects, about page, theme toggle and tags. The template uses TOML and requires Hugo 0.146 or newer.
+Blank
+– the plain output of
+hugo new site
+, with a small welcome page. Here you can also pick the config format.
+Both templates can initialise a git repository, open the site when it’s done and start the local server right away.
+Add a site from a Git URL
+Import from Git URL
+clones a repository into the folder you choose and adds the site.
+The site gets the repository’s name, and so does its folder.
+Submodules, such as a theme, are downloaded with it.
+A public repository clones with no sign-in. For a private GitHub repository,
+connect GitHub
+first and HugoKit uses that token, which it only sends to
+github.com
+.
+The result is a regular repository folder on your Mac. If no complete Hugo structure is found, HugoKit adds it with the same warning used by
+Open Existing Site
+.
+Start the server
+Select the site and choose
+Start Server
+(
+⌘R
+) in the toolbar. The first site uses port
+1313
+; later sites use the next port HugoKit can bind. While the server runs, its address is in the toolbar, and a click opens the site in the browser.
+Site › Server
+holds the flags you’d otherwise have to remember:
+Setting
+Hugo flag
+Include drafts
+--buildDrafts
+Include future content
+--buildFuture
+Include expired content
+--buildExpired
+Open browser on start
+–
+Change a flag or the port while the server is running, and HugoKit restarts it for you. More in
+Running the server
+.
+Publish
+Click
+Publish
+(
+⌘P
+). A site that has nowhere to go yet gets
+Publishing Setup
+, which you can also open with
+Add Target…
+under
+Site › Publishing
+. There are two kinds of target:
+GitHub Pages
+– connect your GitHub account and pick one of your repositories. HugoKit points the folder at it and turns Pages on; you choose whether GitHub Actions builds the site or Hugo builds it on your Mac.
+FTP / SFTP
+– host, port, user, remote path. SFTP is the default; plain FTP is there for hosts that still need it. Setup tests the login, and the password goes into the macOS Keychain.
+A site can have several targets at once – production and staging, or GitHub Pages plus a copy to your own host. Each one shows its own status.
+Publish Here
+in a target’s menu sends to that one, and
+Publish to All Targets
+to every active one. A target you’re not using can be paused rather than removed.
+Every publish starts with
+a check
+: HugoKit builds the site and goes through its configuration,
+baseURL
+, generated assets, templates and static JavaScript. An error stops the publish; a warning does not. Then you see what is new, changed or removed, and the upload waits for your click.
+The full walkthroughs:
+Publishing to GitHub Pages
+·
+Publishing over SFTP
+.
+Your content
+Pages
+lists the site’s pages by section, the newest first. Click one and it opens beside the list, in
+Write
+,
+Split
+or
+Preview
+. The date, tags and the rest of the front matter are in the inspector (
+⌥⌘I
+), and
+⌘S
+saves.
+New Page
+(
+⌘N
+) asks for a title and names the file after it.
+Media
+shows the site’s images and other files as thumbnails. Drop files on it to add them, or drop them straight into the text of a page.
+To write in another editor, choose
+Open in Default Editor
+in the page’s
+⋯
+menu. The preview reloads when either one saves the file. More in
+Editing content
+.
+Before HugoKit saves a file, it keeps a copy of it as it was. A page’s own copies are under
+Versions
+in the inspector, and
+Site › History
+has every change. See
+History and undo
+.
+Outside the window
+Closing the main window leaves HugoKit running in the menu bar.
+Menu bar icon
+– the running sites with Stop, Restart and a link to the browser, and the stopped ones with Start. The icon has a green dot while a server runs. Turn it off with
+Show menu bar icon
+in
+Settings › General
+.
+Notifications
+– native macOS notifications for four events, each with its own toggle in
+Settings › Notifications
+: server started, server stopped unexpectedly, publish succeeded and publish failed. If you’ve denied notification permission, HugoKit says so and links straight to System Settings.
+Hugo Reference
+View › Hugo Reference
+(
+⌥⌘0
+) opens 195 searchable entries in a window of its own. They cover twelve categories, including functions, methods, variables, templates, front matter, configuration, content and builds.
+Shortcuts worth knowing
+Shortcut
+Action
+⌘1
+·
+⌘2
+·
+⌘3
+Pages, Media and Site
+⌘0
+All Sites
+⌘N
+New page
+⌘S
+Save the page or the config
+⌘F
+Search the pages, or find in the text you are writing
+⌘R
+·
+⌘.
+Start and stop the server
+⌥⌘R
+Open the site in the browser
+⌘P
+Publish
+⌥⌘P
+Check the site
+⌘D
+Go to Publishing
+⇧⌘T
+Template Preview
+⇧⌘Y
+Show or hide the log
+⌥⌘I
+Show or hide the inspector
+⌃⌘S
+Show or hide the sidebar
+⌘O
+Add a site
+⇧⌘N
+Create a new site
+⌥⌘0
+Hugo Reference
+⌘,
+Settings
+All docs
+Something missing? Email me.

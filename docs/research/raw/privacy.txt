@@ -1,0 +1,49 @@
+URL: https://hugokit.com/privacy/
+
+Privacy
+What HugoKit sends over the network, what hugokit.com counts and how to change analytics consent.
+Last updated
+24 December 2026
+No account
+No analytics in the app
+No cookies without consent
+This page lists the network requests made by HugoKit and the analytics data recorded by hugokit.com.
+The app
+There is no account, no sign-in and no HugoKit server. The app has no analytics and no crash reporting: nothing about how you use it is collected, and nothing is sent to me.
+It does talk to the network, but only for these things:
+Checking for updates
+The app asks
+hugokit.com/appcast.xml
+whether a newer version exists. It sends no system profile with that request – Sparkle’s system profiling is switched off. To know how many people use HugoKit, the site counts these checks: once a day per install, by app version. Your IP address is never stored. It is mixed with a random value that is replaced every day, and only the one-way result is kept, so a count can’t be traced back to you.
+Installing Hugo
+If you don’t have Hugo, the app asks GitHub for the latest Hugo release and downloads it from there.
+Dart Sass
+If a site asks for Dart Sass and your Mac has none, the app downloads it from its releases on GitHub.
+Importing a site
+Import from Git URL clones from the address you give it. If a theme is a Git submodule, that is downloaded from its own address.
+Publishing your site
+Over SFTP or FTP that means your own host. Over GitHub Pages it means GitHub: you sign in with GitHub’s own device flow, and the app pushes with Git, follows the build, and asks what the branch already has when it shows you what will change. After a publish, the app asks the site’s own address whether it answers.
+Preview on this network
+Off until you turn it on for a site. While its server runs, other devices on your own network can then open the site.
+Hugo runs on your Mac and can fetch what your site asks it for, such as a Hugo Module or a remote image.
+Another app on the same Mac can ask HugoKit to start or stop a site you have added. That message never leaves the Mac.
+Your site stays in its own folder as ordinary files, and nothing is uploaded anywhere you did not point the app at yourself. Before HugoKit changes a file, it keeps a copy in
+~/Library/Application Support/HugoKit
+, on your Mac.
+Passwords and the GitHub token are kept in the macOS Keychain, never in a file in your repository. The token is only sent to GitHub.
+This website
+The site counts visits in two ways.
+GoatCounter counts every page view and every download that starts, without asking first, because it sets no cookies and stores nothing in your browser. Your IP address is not stored. It records the page, the site you came from, your country, the size class of your screen and your browser.
+Google Analytics 4 is off until you accept it: analytics storage is denied by default, and no analytics cookies are set unless you press Accept in the banner.
+If you accept Google Analytics, page views are recorded along with a small set of events: the download button being clicked, the download actually starting, the download section coming into view, an FAQ item being opened, the light/dark toggle being used, a step in the loop panel being changed, the GitHub and feedback links being clicked, and pages that were not found.
+Your choice is stored in your browser under the key
+hk-consent
+. It is not a cookie and it is not sent anywhere. Choosing Decline clears any analytics cookies that were already set.
+You can change your mind at any time: the
+Cookies
+link in the footer reopens the banner.
+The site has no advertising or tracking pixels. Analytics data is sent only to GoatCounter and, if you accept it, Google Analytics.
+Questions
+Write to
+hello@hugokit.com
+.

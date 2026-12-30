@@ -1,0 +1,61 @@
+URL: https://hugokit.com/docs/hugo-gui-desktop-app/
+
+Start
+A desktop app for Hugo
+A closer look at running Hugo and writing its pages in a native Mac app, and where that differs from a browser-based CMS.
+Last updated
+23 December 2026
+Hugo is a command-line tool and has no official desktop interface. If you like its file-based setup but would rather not keep a terminal open, desktop apps and browser-based CMS tools offer two different ways forward.
+HugoKit is a native Mac app for Hugo
+HugoKit runs the installed Hugo binary from a native SwiftUI app. It has an editor for the pages, controls the server, checks the site and publishes it, and requires no account.
+HugoKit does not introduce a new project format. It works on the content, configuration and templates in the site’s folder. It keeps one folder of its own there,
+.hugokit/
+, for the builds it checks and uploads, and adds a line to
+.gitignore
+so the folder stays out of git.
+What’s in the window
+Pages:
+write in Markdown with the page as Hugo renders it beside the text, and edit front matter as fields.
+Media:
+see the site’s images and other files as thumbnails, and add, rename and move them.
+Server:
+start or stop Hugo from the toolbar, change content flags, read the log and open the site on a phone.
+Check:
+find what would stop a publish, broken links, missing alt text, deprecated configuration and other issues in one list.
+Template Preview:
+render a layout against a matching content page.
+Config:
+edit structured fields or raw text, and see the lines that change before you save.
+History:
+restore a file, or a whole change, to how it was before HugoKit wrote to it.
+Publish:
+send the site to GitHub Pages, FTP or SFTP.
+Sites:
+add individual projects or scan a parent folder.
+An existing Hugo is used as it is. If there is none, HugoKit can install Hugo Extended during setup.
+A GUI or a CMS? They’re not the same thing
+A desktop Hugo app and a Hugo CMS have different roles:
+A
+desktop app
+runs Hugo on the local machine and works on the project’s own files, from writing to publishing.
+A
+CMS
+, such as Decap, Pages CMS, Hokus or Quiqr, provides an editing interface for content authors.
+HugoKit is a desktop app rather than a CMS. You write in Markdown, in HugoKit or in any other editor, and everything stays in files on your Mac. Choose a CMS when editors need browser-based forms or remote access.
+Platform support
+HugoKit requires macOS 26 (Tahoe) or later. There is no Windows or Linux version.
+Hokus
+and
+Quiqr
+are cross-platform desktop alternatives.
+Download
+HugoKit is free to use and requires no account.
+Download it
+and add an existing Hugo site.
+See
+Getting started
+for setup and
+Hugo without the terminal
+for a command-to-control reference.
+All docs
+Something missing? Email me.

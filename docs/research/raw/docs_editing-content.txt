@@ -1,0 +1,295 @@
+URL: https://hugokit.com/docs/editing-content/
+
+Working in the app
+Editing content
+Write a site’s pages beside Hugo’s own preview, edit their front matter, bring back earlier versions and manage the images.
+Last updated
+24 December 2026
+Pages
+(
+⌘1
+) has the site’s pages and the editor.
+Media
+(
+⌘2
+) has its images and other files. Both work on the files in your project, so any other editor can open the same pages.
+The list of pages
+Pages are grouped by section, with the newest first.
+All
+,
+Drafts
+and
+Changed
+stand over the list with a count on each. The filter menu beside them has the rest:
+Published
+,
+Scheduled
+,
+Expired
+and the site’s sections.
+The
+⋯
+menu over the list sorts by date, title or custom order.
+Custom order
+takes one section at a time: drag its pages into place, and HugoKit writes the order to their front matter as
+weight
+.
+Select Pages…
+picks several, so you can change their draft status and tags together. You see the whole diff before anything is written.
+Right-click a page to duplicate, translate, rename, move or delete it, or to save it as an archetype.
+Delete
+moves the page to the Trash.
+Each site remembers its page, search and filter while you work in another.
+Renaming and moving a page
+A published page that gets a new name or section also gets a new address.
+Keep the old address working
+is on when you rename or move one: HugoKit adds the old address to the page’s
+aliases
+, and Hugo redirects visitors to the new one.
+HugoKit also names the pages that link to it. Their links are not rewritten.
+Finding a page
+⌘F
+puts the cursor in the search field over the list. It matches the page’s title, section and path, and the text itself.
+Matching is substring, and ignores case and diacritics:
+aben
+finds
+Åben
+. The whole query is one phrase, so
+hello world
+finds that phrase rather than every page containing either word. When the match is in the text, the line stands under the title, and the page opens there. Search combines with the filters.
+New page
+New Page
+(
+⌘N
+, or
++
+over the list) asks for a title. Press Return, and HugoKit runs
+hugo new content
+, names the file after the title and opens the page with the cursor in the text.
+Under the title you can pick a section, and an archetype if the site has more than one. HugoKit shows the path the file will get.
+Write, Split and Preview
+A page opens beside the list, with its title over the text. Change the title there, and the front matter follows.
+Write
+– the page as Markdown.
+Split
+– the Markdown with the saved page beside it, rendered by Hugo with the site’s own theme. Split starts the server if it isn’t running, and includes drafts when the page is one.
+Preview
+– the text rendered on its own, without the theme or the server.
+⌘S
+saves, and the page in Split and in the browser reloads. There is no autosave. Text you haven’t saved stays with the page when you go to another page or site, the list marks it with a dot, and HugoKit asks before it quits.
+The foot of the editor counts words, characters and reading time. Front matter isn’t counted.
+While you type
+Shortcut
+What it does
+⌘B
+·
+⌘I
+Bold and italic
+⌘K
+Link
+⌃⌘H
+Heading, one level at a time
+⇧⌘L
+List
+[[
+Link to a page: pick it from the list, and HugoKit writes the
+relref
+{{
+Insert a shortcode: the site’s own, its theme’s or one of Hugo’s
+Finding and replacing in a page
+With the cursor in the text,
+⌘F
+opens the find bar and
+⌥⌘F
+adds replace. It can match case or whole words.
+Replace All
+is recorded as one undoable edit, so one
+⌘Z
+takes it back.
+Find and replace only change the open text. Nothing is written to disk until you save.
+What changed since the last commit
+Changed
+lists the pages git reports as new, modified, renamed or deleted since the last commit, and each row has the word for which.
+It compares with your last commit and says nothing about what is live.
+Publish
+shows what is new since the last one.
+A site that is not a git repository does not show the filter.
+Deleted pages have no row to open, since the file is gone. They are named under the filters instead.
+The inspector
+The inspector (
+⌥⌘I
+) stands beside the text. Under
+Page
+it has the front matter as fields: date, draft, description, tags, categories, publish date and expiry date.
+Tags and categories
+suggest the site’s own, so you reuse the terms you already have instead of inventing a near-duplicate.
+HugoKit rewrites only the fields you change and keeps quote style, list format, date format, comments and the fields it doesn’t know. Saving without changes does not write the file.
+If the file has a
+lastmod
+field, saving updates it. HugoKit doesn’t add one to a file without it.
+Edit as Text
+shows the front matter at the top of the text, as it is written in the file, and
+Hide from Text
+puts it away again.
+The fields need a YAML or TOML block. JSON front matter is edited as text.
+Earlier versions
+Versions
+, beside
+Page
+in the inspector, lists the copies HugoKit kept each time you saved. Select one to see what it would change, and choose
+Restore This Version
+to bring it back. The text it replaces is kept as a version too.
+The copies are also under
+Site › History
+, with every other change HugoKit has made. See
+History and undo
+.
+Images in the text
+Drop images on the text, from Finder or straight from Photos, several at once if you like. The caret shows where they land.
+The page
+Where the file goes
+Has a folder of its own (
+posts/hello/index.md
+)
+Beside the page
+Is a single file (
+posts/hello.md
+)
+static/media/
+HEIC photos are saved as JPEG, which Hugo can resize.
+Video, audio and PDFs become links.
+A file that is already there is linked, not copied again. If another file has the name, the new one gets a number.
+You can write on while they arrive.
+⌘Z
+takes the images out of the text again. The files stay.
+To use a file the site already has, open
+Media Library
+with the picture button over the text.
+Media
+Media
+shows the images, video, audio and PDFs in
+content
+,
+static
+and
+assets
+as thumbnails. The column has
+All Media
+, an album for each page with files of its own, the shared folders any page can link to, and the pages whose folder is still empty.
+Add files with
+Add…
+, or drop files and whole folders on the thumbnails or on a row in the column. Names and HEIC photos are handled as they are in the text.
+New Album
+(
++
+) makes a page with a folder for its own images.
+Key
+What it does
+Space
+Quick Look; the arrow keys go through the album
+Return
+Rename
+⌘⌫
+Move to Trash
+Drag a file to another album to move it. Adding, renaming, moving and trashing can all be undone.
+A new name follows into the pages that use the file. If a page uses something you move or trash, HugoKit names the page and asks first.
+Page bundles
+A
+leaf bundle
+– a folder with an
+index.md
+and its images beside it – is
+one page
+in the list, with the number of images on the row. In Media, the same page is an album.
+Resources
+in the inspector lists the bundle’s files, images first, with a thumbnail on each.
+Quick Look
+opens the file in the system preview panel.
+Reveal in Finder
+selects it on disk.
+Insert a reference
+writes the Markdown at the cursor –
+![](photo.jpg)
+for an image, a link for anything else.
+Show in Media
+opens the page’s album.
+The reference is the bare file name, which is how Hugo addresses a resource from its own page. Resizing and conversion are left to Hugo.
+What links here
+Under the front matter,
+Linked from
+lists the pages that link to the one you have open, and the line each link sits on. Click one to go there.
+It counts two link forms:
+ref
+and
+relref
+shortcodes, in both the
+{{< … >}}
+and
+{{% … %}}
+spellings. This is what the
+[[
+list writes, so links made in HugoKit are covered.
+Relative Markdown links that name a content file, such as
+[text](../guides/setup.md)
+.
+Permalinks like
+[text](/posts/hello/)
+are left out. Where a permalink lands is decided by the site’s
+permalinks
+configuration, and a guess would send you to the wrong page. Custom shortcodes are left out for the same reason: whether one is a link depends on its template.
+The scan reads the site’s other pages when the page opens and stops at 2,000. Past that it says the answer is partial.
+Moving around a long document
+Outline
+in the foot of the editor lists the page’s headings, indented by level. Click one and the cursor moves to that line.
+Headings inside fenced code blocks are skipped, and
+#hashtag
+without a space is not a heading. Setext headings, underlined with
+===
+or
+---
+, are not listed.
+Translations
+On a site with configured languages,
+Group Translations
+in the
+⋯
+menu over the list puts a page’s translations on the row of the file the site serves at the plain path, and names the other languages on it.
+Grouping only changes the list; the files keep their names. Two rules follow from that:
+A site without configured languages groups nothing. There,
+hello.da.md
+is a page called
+hello.da
+, and hiding it would hide something you wrote on purpose.
+A suffix counts as a language only when the site declares it, so
+notes.old.md
+stays its own page.
+A leaf bundle’s translations sit in one folder as
+index.md
+and
+index.da.md
+, so the grouping reads the file name rather than the path.
+translationKey
+front matter and per-language
+contentDir
+are not covered. Both need more than a filename to resolve.
+Tags and categories across the site
+Site › Check
+has a row for tags and categories.
+Open…
+lists every one in the site, with how often each is used.
+Spellings that differ only by case are grouped and marked, so
+Troubleshooting
+and
+troubleshooting
+show up as one term that drifted rather than two you meant. Check lists them too, with a button that writes the term one way.
+Rename
+changes the term in the front matter of every page that uses it. HugoKit shows the files first and keeps the whole rename as one change in
+History
+.
+Using another editor
+Open in Default Editor
+in the page’s
+⋯
+menu hands the file to the app your Mac opens it with. When that app saves, the preview reloads and HugoKit shows the new text. If you have unsaved text in HugoKit as well, it asks when you save: reload the file, compare the two, or save yours as a copy.
+All docs
+Something missing? Email me.

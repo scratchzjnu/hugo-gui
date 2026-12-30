@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>HugoKit RS</title>
+  </head>
+  <body>
+    <div id="app"><div style="padding:24px;color:#888;font:14px -apple-system">Loading HugoKit RS…</div></div>
+    <script>
+      (function () {
+        function show(msg) {
+          var el = document.getElementById("fatal");
+          if (!el) { el = document.createElement("pre"); el.id = "fatal"; el.style.cssText = "position:fixed;left:0;top:0;right:0;max-height:60vh;overflow:auto;padding:16px;color:#ff6b6b;font:12px ui-monospace,monospace;white-space:pre-wrap;z-index:99999;background:#111;margin:0"; document.body.appendChild(el); }
+          el.textContent += msg + "\n";
+        }
+        window.addEventListener("error", function (e) { show("ERROR: " + (e.message || e.error) + " @ " + (e.filename || "") + ":" + (e.lineno || 0)); });
+        window.addEventListener("unhandledrejection", function (e) { show("REJECTION: " + (e.reason && e.reason.message ? e.reason.message : e.reason)); });
+      })();
+    </script>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

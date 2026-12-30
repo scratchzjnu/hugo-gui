@@ -1,0 +1,151 @@
+URL: https://hugokit.com/docs/publishing-over-sftp/
+
+Publishing
+Publishing over SFTP
+Connect a web host over SFTP or FTP, see what has changed and upload only that.
+Last updated
+23 December 2026
+HugoKit builds the site on your Mac and uploads the finished files to your web host over SFTP, or over FTP if the host can’t do SFTP. Only what has changed is sent.
+Before you start
+You need the details your host gave you: the server, a username, a password or an SSH key, and the folder the site is served from, often
+/public_html
+.
+Set
+baseURL
+to the site’s own address, such as
+https://example.com/
+. HugoKit builds with the one in your config, and
+Check
+stops the publish if it is missing or still points at localhost.
+Add the target
+Open
+Site › Publishing
+(
+⌘D
+) and click
+Add Target…
+there. On a site with nowhere to publish yet, the
+Publish
+button opens the same
+Publishing Setup
+. Choose
+FTP / SFTP
+and fill in the details:
+Field
+Notes
+Protocol
+SFTP
+is encrypted and takes an SSH key or a password.
+FTP (legacy)
+is for a host that can’t do SFTP.
+Host
+The server alone, such as
+ssh.example.com
+or an IP address. Paste
+sftp://user@ssh.example.com:22/www
+, and HugoKit keeps the server.
+Port
+22 for SFTP and 21 for FTP, unless your host says otherwise.
+Username
+Your SFTP or FTP user at the host.
+Password
+For SFTP, leave it empty to use an SSH key from
+~/.ssh
+.
+Remote path
+The folder the site is served from.
+Public URL (optional)
+The site’s address. HugoKit asks it for an answer after each publish, and Check can fill in a missing
+baseURL
+from it.
+Name (optional)
+What the Publish button calls the target, as in
+Publish to production
+.
+Test Connection
+logs in and out again. It doesn’t look at the remote path, so check the spelling: a folder that doesn’t exist is created when you publish.
+Done
+saves the target. The password goes in the macOS Keychain at the same time, never in a file.
+A password needs sshpass
+The
+sftp
+in macOS doesn’t take a password from another program, so HugoKit hands it over with
+sshpass
+:
+brew install sshpass
+Without it the password isn’t used, and the test fails even when it is right. An SSH key and FTP (legacy) need nothing extra.
+See what changes first
+Publish
+(
+⌘P
+) opens a panel that checks the site and then lists the changes, before anything is sent. (Earlier versions had this as Review Changes.)
+Files that will be removed from the server come first. Then come the pages by title, with the last edited on top, and
+Show All
+has every file. The line above them has the sum, as in
+2 pages and 14 other files since your last publish · 240 KB
+. Drafts stay on your Mac.
+HugoKit compares the new build with what this Mac last sent to the target, file by file. It doesn’t read the server, so a file someone else has put there is left alone, and one that was changed there goes unnoticed. The first time, everything is sent.
+Publish
+Click the button in the panel, which says how much it sends, as in
+Publish 2 Pages
+. Return and
+⌘P
+do the same. HugoKit then:
+Uploads the new and changed files.
+.htaccess
+and
+.htpasswd
+go first, so a password-protected site is locked before the first page arrives.
+Deletes the files that are no longer part of the site. One the server won’t delete is tried again next time.
+Asks the
+Public URL
+for an answer.
+Live
+in the panel has the address, and says if it doesn’t answer.
+The site is built with
+hugo --gc --minify
+, unless you change its
+build flags
+. Dotfiles such as
+.well-known
+are uploaded too;
+.DS_Store
+and
+._*
+files aren’t.
+Publishing without the last click
+and
+several targets
+work the same for every kind of target.
+What HugoKit remembers
+What was sent is written in
+.hugokit/ftp-manifest-….json
+in the site’s folder, one file for each target: a SHA-256 hash of every file, and the server, port, user and folder it went to. Change one of those, and everything is sent again. The files on the old server stay where they are.
+Remove…
+in a target’s
+⋯
+menu only makes HugoKit forget it. What you have uploaded stays on the server, and you choose whether the password goes too.
+Plain FTP
+FTP goes through
+curl
+. The login is encrypted when the server offers TLS, and sent in the open when it doesn’t. HugoKit logs in once for every 50 files.
+It stays on TLS 1.2 on purpose. With TLS 1.3, common FTP servers such as ProFTPD and Pure-FTPd can break off on the last bytes of a file and leave it cut short.
+When something goes wrong
+Message
+What to do
+SFTP login failed for user@host
+The username or password is wrong, the server doesn’t know your SSH key, or
+sshpass
+is missing.
+FTP login failed for user@host
+The username or password is wrong.
+Couldn't reach host – check host/port and firewall
+Nothing answers there. Check the server and the port, and that the host has SFTP turned on.
+The upload is done, but the address answers with HTTP 404
+The files went to another folder than the one the site is served from. Check
+Remote path
+.
+The upload is done, but the address doesn't answer
+The files are in place. Look at the domain or its certificate at your host.
+All docs
+Something missing? Email me.

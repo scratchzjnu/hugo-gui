@@ -1,0 +1,171 @@
+URL: https://hugokit.com/docs/preflight/
+
+Publishing
+What HugoKit checks before you publish
+What stops a publish, what is only worth knowing, and the fixes HugoKit can make for you.
+Last updated
+23 December 2026
+A site can build without a complaint on your Mac and still lose its CSS once it is online.
+Check
+is therefore the first step of every publish: HugoKit builds the site for the target it goes to and looks at the finished files before anything is sent. (Earlier versions called this Preflight.)
+Where you see it
+When you publish.
+Click
+Publish
+in the toolbar, or press
+⌘P
+. Errors stand open, warnings take one line each, and notes are folded away.
+Without publishing.
+Choose
+Check Site
+in the Site menu (
+⌥⌘P
+). The same findings stand under
+Site › Check
+, together with
+broken links, large images and the site’s score
+.
+What it checks
+These stop the publish
+, as errors:
+Hugo can’t build the site.
+The theme is a Git submodule, and its folder is empty.
+baseURL
+is missing or on localhost, or it isn’t the address the repository has on GitHub Pages.
+A page asks for a stylesheet, script, font or image that isn’t in the build, or for one outside the site’s subpath.
+The site has a GitHub Pages workflow, but publishes to
+gh-pages
+.
+Git would send the source to another repository than the target’s.
+These are worth fixing.
+They are warnings, and the publish goes through:
+Hugo warns about something, such as a deprecated feature or raw HTML it left out.
+Keys in the config have ended up under the wrong table.
+Asset paths in templates start with
+/
+. On a site with a subpath, scripts in
+static/
+are looked through as well.
+You’re on another branch than the one the target publishes.
+These are worth knowing
+, as notes: a
+baseURL
+without a slash at the end, empty tables in the config,
+tags
+or
+categories
+missing from your own taxonomies, a submodule that isn’t downloaded, changes that aren’t committed and commits that aren’t pushed.
+While Hugo can’t build the site, only the build itself is checked. Files are looked up for the first 50 built pages. The checks of the config and
+baseURL
+read the config file at the site’s root, not a
+config/
+folder.
+Fixes show their lines first
+Where HugoKit can fix something, the finding has a button. It opens
+Fix Preview
+with the lines that go and the lines that come in each file.
+Apply
+writes them and checks the site again; the publish still waits for you. The files from before are kept under
+Site › History
+.
+Finding
+What the button does
+baseURL
+is missing or on localhost
+Sets the target’s own address: the one on GitHub Pages, or the Public URL of an SFTP target. When HugoKit knows neither, it asks you to set it in
+Site › Config
+.
+baseURL
+isn’t the repository’s address
+Sets the address the repository has on GitHub Pages.
+A value in YAML that needs quotes, or a quote that isn’t closed
+title: Notes: part one
+becomes
+title: "Notes: part one"
+. Only the line Hugo names is changed.
+A date Hugo can’t read
+31/12/2026
+becomes
+2026-12-31
+. A date that can be read in two ways, such as
+01/02/2026
+, is left to you.
+A section in the config is defined twice, or its bracket isn’t closed
+Merges the two, or adds the bracket.
+Templates with
+.Site.IsServer
+Replaces it with
+hugo.IsServer
+.
+Paths that start with
+/
+in templates
+/js/app.js
+becomes
+{{ "js/app.js" | relURL }}
+, and Hugo adds the subpath. On a site with a subpath, paths inside
+printf
+and
+dict
+get the same treatment.
+Paths that start with
+/
+in scripts
+Adds
+window.__basePath
+to the head template and puts it in front of the paths, as in
+fetch(__base + '/index.json')
+. Hugo copies
+static/
+as it is, so
+relURL
+can’t reach it.
+Files that don’t exist
+Removes the tags that ask for them.
+Raw HTML left out of Markdown
+Adds
+ignoreLogs
+, which only hides the warning.
+How to show the HTML
+.
+Config keys under the wrong table
+Moves them back to the top level of
+hugo.toml
+.
+Missing layouts
+Creates a plain template for each page kind that lacks one.
+An empty theme submodule
+Downloads it. No file in the site changes.
+An older HugoKit Starter that compiles with LibSass
+Switches its stylesheet to Dart Sass, and installs Dart Sass first if your Mac doesn’t have it.
+A Pages workflow beside a
+gh-pages
+target
+Deletes the workflow, commits and pushes, and sets GitHub Pages to
+gh-pages
+. This fix reaches GitHub at once, and its commit includes everything else you have changed in the site.
+A finding without a button says what to do by hand, and so does one where HugoKit finds no lines it can be sure of.
+Check Again
+then looks once more.
+Why the slash has to go
+Hugo’s
+relURL
+leaves a path alone when it starts with
+/
+:
+In your template
+Output on
+/my-blog/
+{{ "/img/logo.svg" | relURL }}
+/img/logo.svg
+– unchanged, and broken
+{{ "img/logo.svg" | relURL }}
+/my-blog/img/logo.svg
+– correct
+So every fix takes the slash off before the path goes through
+relURL
+. To do it by hand, see
+Broken links and missing CSS after deploying to GitHub Pages
+.
+All docs
+Something missing? Email me.

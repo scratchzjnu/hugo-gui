@@ -1,0 +1,169 @@
+URL: https://hugokit.com/changelog/0.6.0/
+
+0.6.0
+24 December 2026
+From Anders
+HugoKit used to open most things on top of itself. The page, the config, Site Health and the snapshots were each in a sheet, so you had to close one to look at another. I wanted it to be one window, with the server and Publish in reach while you write.
+The app is still finding its way, and it can still change on the way to 1.0.0. Better media implementation thanks to user feedback for instance.
+0.6.0 brings a site’s pages, images and settings into one window. You write beside the list of pages, see your media album by album, and Publish shows what has changed before it sends anything.
+New
+Write in the window:
+a page opens beside the list instead of in a sheet over it, in Write, Split or Preview. Its title stands over the text, and the date, tags and the rest of the front matter are in an inspector. Leave with something unsaved, and it is there when you come back. ⌘N starts a new page.
+Pages, Media and Site:
+one switch over the list goes between a site’s pages, its media and everything else about it. Each place under Site has a line on how it stands.
+Media:
+the site’s images and other files as thumbnails, album by album. Drop files or whole folders to add them, look through an album with the space bar, and rename, move or trash with Undo. A new name follows into the pages that use the file, and HEIC photos from an iPhone are added as JPEG.
+Publish shows what has changed:
+the button names the target, checks the site, lists what is new and what will be removed, and waits for your click. An error stops it. You can turn the wait off in Settings.
+The server in the toolbar:
+what it is doing, its address and how many errors there are, wherever you are in the site. When a port is in use, HugoKit offers the next free one.
+The log under what you are doing:
+a drawer that opens by itself when a build fails, with only the errors. A click goes to the file and the line, and when the site builds again, the drawer closes.
+Your servers are back when HugoKit opens:
+the ones that were running when it quit start again, also after a restart of the Mac.
+Check:
+one list of what would stop a publish, broken links and other findings, and tags that are spelled more than one way, with a button where HugoKit can fix it.
+Edit the config in the window:
+you see the lines that go and the lines that come before you save with ⌘S.
+Versions of a page:
+the inspector shows what an earlier copy would change, and puts it back.
+All Sites as one table:
+where the drafts are and when each site was last published. Click a heading to sort.
+Preview on your phone:
+scan a QR code to open the site on a phone or tablet on the same network.
+A Site menu:
+start the server with ⌘R, stop it with ⌘., publish with ⌘P and check the site with ⌥⌘P.
+Dart Sass included:
+when a site needs it and none is installed, HugoKit downloads a verified copy and uses it for preview, builds and publishing.
+Theme submodules:
+Import from Git URL downloads them with the site, and Check offers to get one that is missing.
+Start and stop from other apps:
+an app on the same Mac can ask HugoKit to start or stop a site.
+Where things went
+Dashboard
+Click the site’s name, above its pages
+Content
+Pages, ⌘1
+Server
+Site › Server
+Log
+The terminal button in the toolbar, ⇧⌘Y
+Deploy
+Site › Publishing, ⌘D
+Themes
+Site › Theme
+Configuration
+Site › Config
+Review Changes
+Publish, ⌘P
+Preflight, Site Health, Taxonomy
+Site › Check, ⌥⌘P
+Snapshots
+Site › History, and Versions beside each page
+All Sites
+View › All Sites, ⌘0
+Template Preview
+Site › Template Preview in the menu bar, ⇧⌘T
+Hugo Reference
+View › Hugo Reference, ⌥⌘0
+Improved
+The sidebar has only your sites:
+find one with the field at the top, and start or stop its server without leaving the one you are on.
+HugoKit opens where you left off:
+on the site you used last, with the page you last edited.
+An overview when no page is open:
+the drafts, what has changed since the last commit and how the last build went. It takes the place of the Dashboard.
+The list of pages:
+All, Drafts and Changed are one click away with a count on each, and pages stand under their section with the newest first.
+Drop photos in a page’s text:
+several at once, and straight from Photos. On a regular page they go in static/media.
+Rename and Move keep the old address working:
+Hugo redirects visitors and links to the new page.
+Warnings no longer stop a publish:
+only an error does.
+Publish to one target:
+from its menu under Site › Publishing. Try Again sends only to the targets that didn’t make it.
+Site Health, now part of Check:
+reads a fresh production build and shows Hugo’s reason when the site doesn’t build.
+HugoKit Starter:
+uses Dart Sass instead of LibSass, which Hugo is removing. Check can switch an older Starter site for you.
+Copy Diagnostics:
+answers what the Hugo forum asks first, without passwords or keys.
+Faster FTP uploads:
+an FTP (legacy) target logs in once for every 50 files instead of once per file.
+Quiet while a server runs:
+HugoKit does nothing until you do.
+Fixed
+Publish answers right away. It used to look as if nothing happened while the site was built and checked.
+A GitHub Pages site in a repository named
+you.github.io
+gets the right address, and can be published.
+A site with its baseURL on localhost is no longer published with a placeholder address. HugoKit sets the address the target has, or asks you for one.
+FTP and SFTP uploads wait for a complete build, so pages can’t disappear from the live site during a rebuild.
+A password-protected site uploads its protection before its first page.
+Images with a space in their name show up on the page.
+Page and draft counts no longer include Hugo’s warnings.
+Create Translation, Duplicate Page and Save as Archetype work on a site that makes Hugo print a warning.
+Stop works while a server is still starting.
+Shortcuts act only on the site you are looking at.
+When Hugo is missing, Settings says so and can install it.
+35 more fixes
+Publishing
+A paused target isn’t published to without a click.
+baseurl
+in lowercase counts as a baseURL.
+Publishing the same commit again shows how its GitHub Actions run went.
+GitHub Actions uses the Hugo environment and build flags you chose for the site.
+Looking through a GitHub Pages target changes nothing until you click Done.
+Publishing stops if Git would push your source to a different repository.
+The build before publishing finds Dart Sass next to Hugo, as the preview does.
+Publish opens the setup when a site has no target yet, and says when Hugo is missing.
+A new
+config/
+folder shows up in the Environment menu right away.
+A refused FTP login says FTP, not SFTP.
+Preview and server
+Open in Preview and Split find the page when the baseURL has a subfolder.
+Switching sites no longer restarts a running server.
+A port conflict is found on port 65535 too.
+The log shows the number of pages and files after a build again.
+Saving a file with “error” in its name no longer looks like an error in the log.
+Pages and history
+A page’s list of files follows what you drop on it.
+Duplicate Page and Create Translation accept lists the way Hugo writes them in YAML.
+Undo works with one snapshot per file, and a missing copy stops a restore before it changes anything.
+A restore goes to the site the snapshot belongs to.
+Checking a site
+Check knows what current versions of Hugo say about front matter. It names the page with a missing quote or a date Hugo can’t read, and can correct the line.
+A button in Check has something to change, or it isn’t there. The finding then says what to do by hand.
+A theme that isn’t in
+themes/
+is no longer taken for a module to install.
+Create missing layouts makes the ones Hugo asks for, and leaves the theme’s alone.
+Two config sections with the same name merge without moving keys into a menu.
+HugoKit says when it can’t check a site because Hugo is missing.
+Links are checked under the baseURL the build uses.
+The list of deprecations and the build trend fill again.
+A site with a config folder says so, instead of “no project selected”.
+Config reads and writes
+locale
+, Hugo’s new name for
+languageCode
+.
+A new setting in Config is one new line in
+hugo.toml
+. It used to write the file again without its comments.
+Config shows the file after a fix or a restore, not the text it read first.
+A config as text has no line numbers. They drifted from the lines.
+Copy Diagnostics hides passwords and keys in addresses.
+The menu bar
+Open Existing Site… adds a site, instead of changing the one you had open.
+Starting or stopping a site leaves the window on the site you are on.
+Removed
+Open Build Artifact, and the two Build notifications in Settings. Nothing in HugoKit could set them off.
+Notes
+For a GitHub Pages site that HugoKit builds, the list of changes starts from the first publish with 0.6.0.
+Preview on your phone can’t follow links on a site with a baseURL per language, or in a theme that builds its links from
+.Site.BaseURL
+.
+Requires macOS 26 (Tahoe) or later.

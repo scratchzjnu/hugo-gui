@@ -1,0 +1,147 @@
+URL: https://hugokit.com/docs/running-the-server/
+
+Running Hugo
+Running the server
+Start Hugo’s development server, change ports and content flags, open the site on a phone and read the log.
+Last updated
+24 December 2026
+HugoKit runs
+hugo server
+for you, with the settings saved for each site and Hugo’s output laid out as a readable log.
+Start and stop
+Start Server
+(
+⌘R
+) and
+Stop Server
+(
+⌘.
+) are in the toolbar and the
+Site
+menu. In the sidebar, the dot on a site becomes the same button under the pointer, so you can start another site without leaving the one you are on.
+Restart
+is under
+Site › Server
+.
+The toolbar shows what the server is doing. While it runs, its address is there too, and a click opens the site in the browser.
+The exact command is written to the log before it runs, so you can always see what HugoKit asked Hugo to do:
+– Starting hugo server…
+  hugo server --port 1313 --baseURL http://localhost:1313/ --buildDrafts
+HugoKit sets
+--baseURL
+to the local address for the preview. Your site’s real
+baseURL
+in
+hugo.toml
+is left alone – it’s what gets used when you publish.
+When HugoKit opens
+The servers that were running when HugoKit quit start again when it opens. One you stopped stays stopped. Turn it off with
+Start servers again when HugoKit opens
+in
+Settings › General
+.
+Ports
+The first site uses port
+1313
+. Each later site uses the next port HugoKit can bind, allowing several servers to run at once. Change it under
+Site › Server
+.
+If something has the port when you start, the toolbar says so and offers the next free one:
+Use 1314
+moves the site to that port and starts it there.
+Site › Server
+also warns you before you start:
+Warning
+What it means
+Port 1313 is also used by “my-site”
+Another site in HugoKit has the same port. Change one of them.
+Port 1313 is already in use by another process
+Something outside HugoKit holds the port – often a
+hugo server
+you started in a terminal.
+When the process on the port is a Hugo server for the same project, HugoKit picks it up instead of starting a second one:
+– Port 1313 is already in use – looking for existing server…
+✓ Observing external Hugo server – port 1313, PID 4711
+It only picks up a server whose project folder matches a site you’ve added. An unrelated Hugo server is left alone and noted in the log.
+Drafts, future and expired content
+The toggles under
+Site › Server
+cover the flags you’d otherwise have to remember:
+Setting
+Flag it adds
+Include drafts
+--buildDrafts
+Include future content
+--buildFuture
+Include expired content
+--buildExpired
+Disable fast render
+--disableFastRender
+Preview on this network
+--bind 0.0.0.0
+Open browser on start
+–
+Change a flag or the port while the server is running, and HugoKit restarts it for you.
+Disable fast render
+is off by default, which is Hugo’s own default. Hugo’s fast render mode re-renders the page you are viewing rather than the whole site, which is why a page can keep showing output from before an edit – most often after a change to a shortcode, a partial or a list that other pages depend on. Turning it on rebuilds everything on every change, which is slower.
+Preview on a phone
+While the server runs, click the phone beside its address in the toolbar and turn on
+Preview on this network
+. HugoKit restarts the server so other devices can reach it, and shows a QR code. Scan it with a phone or tablet on the same network as the Mac.
+macOS may ask whether
+hugo
+can accept incoming connections. If the phone can’t connect, allow
+hugo
+in
+System Settings › Network › Firewall
+.
+Links between pages work on the phone too, with two exceptions: a site with a
+baseURL
+per language, and a theme that writes links as
+{{ .Site.BaseURL }}/…
+, which also loses its styles while the setting is on.
+The log
+The log is a drawer at the bottom of the window. Open it with the log button in the toolbar or
+⇧⌘Y
+, and drag its edge to make it taller.
+All
+shows everything Hugo and HugoKit have written, and
+Errors
+only what went wrong.
+Copy
+and
+Export…
+take what you see, and
+Clear
+empties it.
+When a build fails, the log opens by itself with only the errors, and the toolbar shows how many there are. An error that names a file, such as
+layouts/index.html:14:3
+, links to it: a content file opens in the editor at the line, a template or config file in your code editor. When the site builds again, a log that opened by itself closes.
+Deprecation notices are collected under
+Site › Check
+, with one entry per notice.
+LiveReload
+LiveReload is Hugo’s own, and HugoKit leaves it on. If the browser isn’t reloading when you save, the log tells you which half is broken: see
+LiveReload isn’t reloading
+.
+Clearing things
+Two actions under
+Site › Server
+, and they do different things:
+Clear Cache
+runs
+hugo mod clean --all
+– Hugo’s own module cache. Nothing in your project is deleted.
+Clean public/
+deletes the
+public/
+folder. HugoKit refuses to do it while the server is running, and says why: Hugo serves pages from disk, so the site would 404 until the next rebuild. Stop the server first.
+Getting to your files
+Open in Browser
+(
+⌥⌘R
+) – opens the running site. Available while the server runs.
+File › Reveal in Finder
+– shows the project folder in Finder.
+All docs
+Something missing? Email me.

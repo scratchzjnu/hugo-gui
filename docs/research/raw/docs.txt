@@ -1,0 +1,102 @@
+URL: https://hugokit.com/docs/
+
+Docs
+How to run, check and publish a Hugo site with HugoKit – and how to fix the Hugo problems it checks for.
+×
+Start
+6 pages
+Your first Hugo site
+Start with nothing installed: get the app, let it install Hugo, create a site and see it running in your browser.
+23 Dec 2026
+Getting started
+Bring an existing Hugo site into HugoKit, or create a new one, and get the local server running.
+23 Dec 2026
+Hugo without the terminal
+See which everyday Hugo commands have a control in HugoKit, and which jobs still belong in the terminal.
+23 Dec 2026
+A desktop app for Hugo
+A closer look at running Hugo and writing its pages in a native Mac app, and where that differs from a browser-based CMS.
+23 Dec 2026
+Hugo vs WordPress
+A practical comparison of Hugo’s file-based workflow and WordPress’s browser-based CMS.
+24 Dec 2026
+Working on a Hugo site with an AI agent
+A Hugo project is files on disk, which makes it cheap for a coding agent to work in. What that saves, what it doesn’t, and how to set the repo up for it.
+24 Dec 2026
+Running Hugo
+1 page
+Running the server
+Start Hugo’s development server, change ports and content flags, open the site on a phone and read the log.
+24 Dec 2026
+Working in the app
+5 pages
+Editing your config
+Edit a site’s TOML, YAML or JSON config as fields or raw text, and see the lines that change before you save.
+24 Dec 2026
+Editing content
+Write a site’s pages beside Hugo’s own preview, edit their front matter, bring back earlier versions and manage the images.
+24 Dec 2026
+History and undo
+See what HugoKit has changed in a site, file by file, and restore one file or the whole change.
+23 Dec 2026
+Themes and template preview
+See which theme a site uses, create a blank one and preview layouts while you work.
+23 Dec 2026
+Checking your site
+Find broken links, missing alt text, large images and old config keys, and see what the score counts.
+23 Dec 2026
+Publishing
+4 pages
+Publishing to GitHub Pages
+Connect a Hugo site to a GitHub repository, see what has changed and publish it, built by GitHub Actions or on your Mac.
+23 Dec 2026
+Publishing over SFTP
+Connect a web host over SFTP or FTP, see what has changed and upload only that.
+23 Dec 2026
+Build flags
+Choose the Hugo flags and the environment a site is built with when you publish it.
+23 Dec 2026
+What HugoKit checks before you publish
+What stops a publish, what is only worth knowing, and the fixes HugoKit can make for you.
+23 Dec 2026
+Fixing common Hugo problems
+13 pages
+Broken links and missing CSS after deploying to GitHub Pages
+The site works locally, but GitHub Pages has lost its CSS, images or links below the repository subpath.
+23 Dec 2026
+hugo server won’t start: port already in use
+Another process already has port 1313. Reuse it, stop it or choose another port.
+24 Dec 2026
+LiveReload isn’t reloading
+You saved the file, but nothing moved. Check whether Hugo’s watcher or the browser connection missed the change.
+24 Dec 2026
+Raw HTML omitted: your HTML disappears from Markdown
+Your HTML is still in the Markdown file; Goldmark has chosen not to render it.
+23 Dec 2026
+GitHub Pages shows your README instead of your Hugo site
+Your repository is online, but Pages is serving the README instead of the Hugo build.
+23 Dec 2026
+Hugo builds fine, but the page is blank
+Hugo built the page but had no layout to render it with. Add the template that matches the page kind.
+23 Dec 2026
+Hugo ignores a setting in hugo.toml
+Hugo accepts the config but ignores one setting. It is usually nested under the wrong TOML table or YAML level.
+23 Dec 2026
+error calling partial: the two things it usually means
+The build stopped in a partial. Check the file name first, then the context passed into it.
+23 Dec 2026
+Hugo won’t build: front matter errors
+A front matter error looks cryptic, but the usual causes are colons, dates, quotes, indentation or delimiters.
+24 Dec 2026
+Deprecation warnings after upgrading Hugo
+The site still builds, but Hugo is warning that a template API or configuration key is on its way out.
+23 Dec 2026
+GitHub Pages keeps serving the old version of your site
+The push worked, but the site still looks unchanged. Check the Pages source, workflow and cache.
+23 Dec 2026
+Your post doesn’t show up
+The file exists, but Hugo has left it out of the build. One of three publication states usually explains it.
+24 Dec 2026
+Hugo can’t build SCSS: you need the extended version
+The theme may be fine – this error usually means the standard Hugo binary is trying to compile SCSS.
+24 Dec 2026

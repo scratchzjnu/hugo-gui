@@ -1,0 +1,108 @@
+URL: https://hugokit.com/docs/hugo-without-the-terminal/
+
+Start
+Hugo without the terminal
+See which everyday Hugo commands have a control in HugoKit, and which jobs still belong in the terminal.
+Last updated
+23 December 2026
+Hugo’s everyday jobs are controlled through commands and flags. HugoKit puts the common ones in a Mac app, while leaving the less common work in the terminal.
+HugoKit runs the installed Hugo binary against the existing project files. The table below maps each control to its command.
+The map
+In the terminal
+In HugoKit
+hugo new site my-site
+Create New Site
+(
+⇧⌘N
+) – blank, or from the HugoKit Starter
+cd ~/sites/my-site
+Pick the site in the sidebar.
+Watch a Folder
+finds them all at once
+hugo server
+Start Server
+(
+⌘R
+) – with the log under the window (
+⇧⌘Y
+)
+hugo server --port 1314
+Each site keeps its own port. If something else has it, HugoKit offers the next free one
+hugo server --buildDrafts
+A toggle under
+Site › Server
+. The server restarts itself
+hugo server --buildFuture --buildExpired
+Two more toggles, same place
+hugo server --bind 0.0.0.0
+Preview on this network
+, with a QR code for your phone
+hugo new content posts/my-post.md
+New Page
+(
+⌘N
+) – write the title, and HugoKit runs exactly that, archetype and all
+open
+hugo.toml
+in an editor
+Site › Config
+– a form for the fields you change and a raw tab for everything else
+hugo
+Check Site
+(
+⌥⌘P
+) – builds a copy of the site and lists what is worth fixing
+hugo --gc --minify
+before publishing
+Part of
+Publish
+(
+⌘P
+)
+git add . && git commit && git push
+Part of publishing to GitHub Pages
+rsync -avz public/ user@host:/var/www/
+Part of publishing over SFTP
+hugo mod get -u
+Offered as a fix when the build says a module is missing
+What isn’t in the table
+Some HugoKit features combine Hugo output with work done by the app:
+Pages
+is an editor with the page as Hugo renders it beside the text, front matter as fields and the earlier versions of each page. See
+Editing content
+.
+Check
+builds the site and lists what would stop a publish, broken links, missing alt text, large images and deprecated configuration. A fix shows the lines it changes before it writes them. See
+Checking your site
+.
+Template Preview
+(
+⇧⌘T
+) renders a selected layout against a matching content page. See
+Themes and template preview
+.
+Tasks that still use the terminal
+Git workflows:
+branches, merges, history and repository maintenance.
+Automation:
+CI, scheduled builds and server-side scripts.
+Other Hugo commands:
+commands such as
+hugo config
+,
+hugo env
+and
+hugo mod graph
+.
+It doesn’t own your files
+HugoKit has no project format or content model of its own. It reads the existing Hugo site and runs Hugo against it. It keeps one folder of its own in the project,
+.hugokit/
+, for the builds it checks and uploads, and adds a line to
+.gitignore
+so the folder stays out of git.
+Edit content and templates in any tool that works with the project folder. Hugo watches those files, and the preview reloads after a save. Removing the app does not change the project format.
+See
+Getting started
+for installation, adding a site and starting the server.
+All docs
+Something missing? Email me.

@@ -1,0 +1,312 @@
+URL: https://hugokit.com/
+
+Hugo, without the terminal.
+Run Hugo locally, review the site and publish when you’re ready – from one Mac app.
+Download for macOS
+↓
+See how it works
+Free · macOS 26 or later
+Free
+no license or subscription
+Any editor
+works with the project files on disk
+Local projects
+no account required
+How it works
+Preview, check and publish.
+HugoKit works with the Hugo executable and project files already on your Mac – nothing to move or convert.
+01
+Preview
+Start or stop Hugo’s server, adjust content flags and keep the build log in view.
+Running the server
+02
+Check
+HugoKit builds the site and looks for problems in its config, assets, links, templates and static JavaScript.
+What HugoKit checks before you publish
+03
+Publish
+Use GitHub Pages, FTP or SFTP, with the settings kept for each site.
+Publishing to GitHub Pages
+Publishing over SFTP
+What is Hugo?
+Check
+Check the site before you publish.
+Every publish starts with a check, and an error stops it. Where HugoKit can fix a problem, it shows the lines it would change and waits for you to apply them.
+What HugoKit checks before you publish
+Publish
+Publish where your site lives.
+The Publish button names the target it sends to. It lists what is new, changed or removed since the last time and waits for your click, and HugoKit checks the public address afterwards when one is set.
+Publishing to GitHub Pages
+Publishing over SFTP
+In the app
+What you can do
+All your sites
+Keep your Hugo sites together: add one, clone from Git or scan a folder of projects.
+Every Hugo site you have, in one sidebar. Add them one at a time with
+⌘O
+, clone one straight from a Git URL, or point HugoKit at the folder you keep your projects in and let it find them itself.
+Start and stop a site’s server from the sidebar without leaving the site you are on. The servers that were running when HugoKit quit start again when it opens.
+All Sites (
+⌘0
+) has them in one table, with each site’s server, pages, drafts and last publish.
+Watch a folder: HugoKit scans up to three levels deep, adds every folder that holds a Hugo config file, and skips the ones that never contain a site of their own – public, resources, themes, archetypes, .git, node_modules, .build and vendor.
+A folder counts as a site when it has a Hugo config. If the config is there but the folders around it look incomplete, the site is added with a warning rather than turned away.
+Paste a Git URL and choose where to clone it, and HugoKit adds the site with its submodules, such as a theme. A token is only sent to github.com.
+Pin the ones you use most, put them in groups, and give each site an emoji.
+Each site keeps its own settings: its port, its content toggles and its publish targets.
+Watch a folder
+Write in the window
+Write Markdown beside the page as Hugo renders it, with the front matter as fields.
+Click a page, and it opens beside the list with its title over the text. Split puts Hugo’s own preview next to it, with the site’s theme, and starts the server if it isn’t running.
+New Page (
+⌘N
+) asks for a title, names the file after it and opens the page for writing.
+The inspector (
+⌥⌘I
+) has date, draft, description, tags and categories, with suggestions from the ones the site already uses.
+Drop images on the text, several at once and straight from Photos. HEIC photos are saved as JPEG.
+Type
+[[
+to link to another page, and
+{{
+to insert one of the site’s shortcodes.
+⌘S
+saves, and HugoKit keeps the version before. The inspector lists the earlier ones and can bring one back.
+Text you haven’t saved stays with the page when you go to another one, and HugoKit asks before it quits.
+Any page can also be opened in the editor you already use.
+Editing content
+Media
+See the site’s images as thumbnails, album by album, and add, rename and move them.
+Media (
+⌘2
+) has the images, video, audio and PDFs in the site. A page that keeps its own files is an album, and the folders that pages share are listed under them.
+Drop files or whole folders to add them, also from Photos. A file that is already there is skipped, and HEIC photos are saved as JPEG, which Hugo can resize.
+Space opens Quick Look, and the arrow keys go through the album.
+A new name follows into the pages that use the file. If a page uses something you move or trash, HugoKit names the page and asks first.
+New Album makes a page with a folder for its own images.
+Adding, renaming, moving and trashing can all be undone.
+Media
+Check
+Find broken links, missing alt text, large images, deprecated config and what would stop a publish.
+One list of what is worth fixing, the worst first. An error stops a publish; a warning or a note doesn’t. HugoKit builds its own copy of the site to look at, so
+public/
+stays as it is.
+It goes through what a publish depends on: the config,
+baseURL
+, assets, templates and static JavaScript.
+It also looks for broken internal links, images without alt text, images over 500 KB, deprecated config keys, a missing favicon, build-time regressions, front matter gaps, a high share of drafts and a stale search index.
+Where HugoKit can fix something, a button shows the lines it would change, and nothing is written until you apply it.
+A tag that is spelled more than one way is in the list too, with a button that writes it one way on every page.
+The score starts at 100. An error takes 10, a warning 5 and a note 2.
+Front matter gaps are one finding per field, so 200 posts without a date count once.
+Checking your site
+What HugoKit checks before you publish
+Config
+Edit the Hugo config as fields or raw text, and see the lines that change before you save.
+Site › Config has the site’s configuration as a form and as text. The lines you change stand at the bottom, old and new, until you save or revert them.
+The form is grouped: Basics, Build, Author, Params, Markup, Taxonomies, Main Menu and Additional Fields.
+The two tabs are the same document – type a key in Raw and it turns up in the form, and the other way round.
+HugoKit keeps a copy of the file from before each save, and asks first if another app has changed it.
+TOML, YAML or JSON – the format is read from the file. In TOML, a new title or address is one changed line, and your comments stay.
+Editing your config
+History and undo
+Restore a file, or a whole change, to how it was before HugoKit wrote to it.
+Before HugoKit changes a page, the config or another file in the site, it keeps a snapshot of it. Site › History lists the changes, each with a diff.
+Snapshots live in the app’s own storage, never in your repository, so they can’t be committed or published by accident.
+Read a diff in place, copy it out, or undo just that file.
+Restore brings back everything a change covered. It takes its own snapshot first, so a restore can be undone too.
+A page’s earlier versions are also in the inspector, beside the text.
+Turn it off for a site, or set how many copies of each file to keep.
+History and undo
+More features
+11 more
+Create new sites
+Start with the HugoKit Starter or Hugo’s blank template, with Git setup if you want it.
+⇧⌘N
+gives you two templates. The HugoKit Starter is a complete, working site – kept as a real, running Hugo project inside the app rather than a pile of snippets. Blank is the plain output of hugo new site with a small welcome page.
+The Starter always brings the essentials – a 404 page, robots.txt, a sitemap, an RSS feed, an SEO partial and light/dark mode – plus an archive, a colophon, a
+⌘K
+search palette, a sharing image drawn per page and the whole site as llms.txt.
+You pick the rest up front: a blog with sample posts, a projects section, an about page, a theme toggle and tags.
+The Starter is TOML-only and needs Hugo 0.146 or newer; Blank lets you choose the config format.
+Either one can initialise a git repository, open the site and start the server the moment it is done.
+Create a new site
+Find and sort pages
+Search titles, paths and text, filter by draft or change, and put a section in your own order.
+Pages (
+⌘1
+) lists the site’s pages by section, the newest first, with counts of the drafts and of what has changed since the last commit.
+⌘F
+searches titles, sections, paths and the text itself. Matching ignores case and diacritics, so
+aben
+finds
+Åben
+.
+Changed lists what git reports as new, modified, renamed or deleted, with the word for which on each row. Sites without git do not show it.
+Rename or move a published page and keep its old address working: HugoKit adds it to the page’s aliases, and Hugo redirects.
+Select several pages to change their draft status and tags together, and see the whole diff first.
+Right-click a page to duplicate it, create a translation or save it as an archetype.
+On a site with configured languages, a page’s translations can be grouped onto one row. The filenames are left as the site writes them.
+See every tag and category across the site, and rename one on every page in a single step you can undo.
+Your content
+The list of pages
+Template Preview
+Choose a layout and see it rendered with a matching page while the server is running.
+Template Preview (
+⇧⌘T
+) puts your layouts on the left and the rendered page on the right, served by your own server – so you can see what single.html does without hunting for a URL that uses it.
+Your layouts/ and every theme’s layouts/ in one tree – and where both define the same file, the project’s version wins, exactly as Hugo resolves it.
+Preview with picks a real page from your content that the selected template actually renders; partials, shortcodes and baseof fall back to the home page.
+The preview is live: save the file in your editor and it reloads like any other page.
+It needs the server running – if it is stopped, the panel says so and offers to start it.
+Template Preview
+Theme scaffolding
+Create a blank theme and preview its layouts as you work.
+Site › Theme names the theme the site uses. New Blank Theme scaffolds a placeholder to build on – minimal layouts and styles, not a finished design – by running Hugo’s own hugo new theme underneath.
+Letters, numbers and hyphens; the name becomes the folder under themes/.
+A checkbox decides whether the sample pages hugo new theme generates come along. layouts/, assets/ and archetypes/ are left alone either way.
+Set it as the active theme on creation, and the next build uses it.
+New Blank Theme
+Preview on a phone
+Scan a QR code to open the site on a phone or tablet on the same network.
+Click the phone beside the server’s address in the toolbar and turn on Preview on this network. HugoKit restarts the server so other devices can reach it, and shows the code to scan.
+Links between pages work on the phone too, except on a site with a baseURL per language or a theme that writes links as
+{{ .Site.BaseURL }}/…
+.
+Turn it off again, and only your Mac can open the site.
+Preview on a phone
+Hugo Reference
+Look up 195 Hugo reference entries without leaving the app.
+Hugo’s reference material, indexed and searchable inside the app, in a window of its own (
+⌥⌘0
+). Look up a function name, a page variable or a config key without switching to a browser.
+195 entries across twelve categories: functions, methods, page and site variables, templates, partials, shortcodes, front matter, config, content, build and performance.
+Opens in its own window and stays out of the way of the site you are working on.
+Hugo Reference
+Keyboard shortcuts
+Use shortcuts for writing, the server, Publish, Check, Template Preview and Hugo Reference.
+The everyday actions have their own shortcuts. The rest sit in the menus, under the same names they carry in the app.
+⌘1
+Pages ·
+⌘2
+Media ·
+⌘3
+Site ·
+⌘0
+All Sites
+⌘R
+start the server ·
+⌘.
+stop it ·
+⇧⌘Y
+the log
+⌘P
+publish ·
+⌥⌘P
+check ·
+⇧⌘T
+Template Preview ·
+⌥⌘0
+Hugo Reference
+⌘N
+new page ·
+⌘S
+save ·
+⌘F
+search the pages or the text ·
+⌥⌘F
+replace
+⌘B
+bold ·
+⌘I
+italic ·
+⌘K
+link, while you write
+⌘O
+add a site ·
+⇧⌘N
+create one ·
+⌘,
+settings
+Shortcuts worth knowing
+Menu bar extra
+Start and stop sites, open previews and check server status without opening the main window.
+Closing the window leaves HugoKit running in the menu bar, with every site and its server status one click away.
+Stop or restart the running sites, start the others, and open a site in the browser.
+The icon has a green dot while a server runs.
+Turn the icon off in Settings › General.
+Outside the window
+Notifications
+Choose which server and publish events are worth a macOS notification.
+Native macOS notifications for the things that finish while you are looking at something else. Every event has its own toggle, so you can keep the publish result and silence the rest.
+Four events: server started, server stopped unexpectedly, publish succeeded and publish failed.
+The toggles live in Settings › Notifications.
+If you have denied notification permission, HugoKit says so and links straight to System Settings.
+Outside the window
+Hugo, managed
+Already have Hugo? HugoKit finds it. If not, it can install Hugo Extended for you.
+HugoKit looks for Hugo in the locations it is usually installed, and offers to install Hugo Extended when it finds none.
+It checks Homebrew’s paths, /usr/local/bin, ~/.local/bin and /usr/bin, then falls back to which hugo.
+Nothing found? With Homebrew installed it runs brew install hugo; without it, it downloads the latest Hugo extended release from GitHub and installs it to ~/.local/bin.
+Extended is the build that compiles SCSS by itself, and many themes need it – so that is the variant it installs.
+A site that uses Dart Sass gets that as well: HugoKit downloads a verified copy when your Mac has none.
+Rather do it yourself? HugoKit shows the command, links to Hugo’s own instructions, and gives you a Retry Detection button.
+First launch
+Native and private
+Built in SwiftUI, with passwords and tokens in the Keychain and no account system or backend.
+Built in SwiftUI, with no account system or backend service. HugoKit communicates with Hugo, Git and the host you publish to, with GitHub when it downloads Hugo, and with hugokit.com for updates.
+Your files stay where they are: nothing is converted, moved or copied into an app format.
+Passwords and tokens go into the macOS Keychain, never into a config file in your repository.
+HugoKit asks for no sign-in of its own. The site stays on your Mac until you publish it.
+Explore the documentation
+Why it exists
+I build and maintain several Hugo sites, and I wanted one place to start the server, check a build and publish. HugoKit started as a tool for my own work, and it’s still the app I use on those sites.
+Anders Mortensen
+HugoKit is a personal, non-commercial project. Donations help cover its running costs:
+Donate
+FAQ
+01
+Does it work with my existing Hugo site?
+Yes – add the site’s folder or watch a parent folder. HugoKit uses the project as it is, without converting its files.
+02
+Does it replace my editor?
+Only if you want it to. HugoKit has a Markdown editor with the page as Hugo renders it beside the text. You can also keep writing in the editor you already use: the files are the same, and the preview reloads when they change.
+03
+Do I need Hugo installed first?
+Not necessarily. If Hugo is already installed, HugoKit uses it; otherwise it offers to install Hugo Extended during setup.
+04
+Where does my content live?
+Right where it already is: in the project folder on your Mac. HugoKit does not copy content into its own format.
+05
+What if HugoKit breaks something?
+You can put it back. Before HugoKit writes to a file, it keeps a snapshot of it, and Site › History shows each change as a diff. Restore one file or the whole change. A suggested fix shows its lines before it is written.
+06
+Where can it publish to?
+GitHub Pages, FTP and SFTP. You can keep one target or several for each site. Netlify and Vercel are not supported as direct targets.
+07
+Is it really free?
+Yes. It’s free to download and use, with no account or subscription.
+08
+Which Macs does it run on?
+Any Mac running macOS 26 (Tahoe) or later.
+09
+How do updates work?
+HugoKit uses Sparkle to check for signed updates from hugokit.com. It shows the release notes and asks before installing. Sparkle system profiling is disabled.
+10
+Who’s behind it?
+I’m Anders Mortensen, based in Denmark. I built HugoKit for the Hugo sites I maintain and continue to develop it as a personal project. Bug reports and feature requests are welcome by email.
+Download HugoKit
+HugoKit is a Mac app for running Hugo sites locally, writing their content and publishing them to GitHub Pages, FTP or SFTP.
+Download for macOS
+↓
+Version
+0.6.0
+Requires
+macOS 26 or later
+Download
+10.1 MB
+Architecture
+Universal – Apple silicon and Intel
+Released
+24 December 2026
+Questions and bug reports are welcome at hello@hugokit.com.

@@ -1,0 +1,82 @@
+URL: https://hugokit.com/docs/themes-and-template-preview/
+
+Working in the app
+Themes and template preview
+See which theme a site uses, create a blank one and preview layouts while you work.
+Last updated
+23 December 2026
+Site › Theme
+names the theme a site uses and creates new ones.
+Template Preview
+renders a layout with a page from your own content.
+Installed themes
+The pane lists the themes your config names, with the active one marked. The theme itself is changed in the config:
+Theme
+under
+Basics
+in
+Config
+.
+New Blank Theme
+New Theme
+scaffolds a placeholder theme in
+themes/<name>
+– minimal layouts and styles to build on, not a finished design. It runs Hugo’s own
+hugo new theme
+underneath.
+File › New Theme Skeleton…
+opens the same sheet.
+Field
+What it does
+Theme name
+Letters, numbers and hyphens. Becomes the folder name under
+themes/
+.
+Include placeholder content
+Off strips the sample pages
+hugo new theme
+generates.
+layouts/
+,
+assets/
+and
+archetypes/
+are left as they are either way.
+Set as active theme after creation
+Writes the new theme into your config, so the next build uses it.
+Template Preview
+Template Preview
+(
+⇧⌘T
+) is a split panel: your layout files on the left, the rendered page on the right. It opens from
+Site › Theme
+and from the
+Site
+menu.
+The preview is your own site, served by Hugo, so the server has to run. If it is stopped, the panel says so and offers to start it.
+What’s in the file tree
+HugoKit scans two places and shows them as one tree:
+your site’s own
+layouts/
+the
+layouts/
+folder of each theme in
+themes/
+When the project and theme define the same layout, the project’s file takes precedence. Select a file, and its path shows which theme it comes from.
+Templates are grouped by folder –
+_default
+,
+partials
+,
+shortcodes
+,
+_markup
+and the rest.
+Preview with
+Preview with
+shows the content page selected for the layout. Partials, shortcodes and
+baseof.html
+use the home page because they render only within another template.
+Save the file in your code editor, and the preview reloads like any other page on the server.
+All docs
+Something missing? Email me.

@@ -1,0 +1,23 @@
+URL: https://hugokit.com/changelog/
+
+Changelog
+Release notes, newest first.
+RSS
+0.6.0
+24 December 2026
+Pages, images and settings in one window, a Media view, and a Publish button that shows what has changed before it sends anything.
+0.5.0
+17 October 2026
+0.5.0 adds Split Preview, page duplication, reusable archetypes, a media library, translation drafts and batch editing. Content search now includes page text.
+0.4.0
+9 August 2026
+Adds search, find and replace, an outline, backlinks and page resources to the editor, and shows what a publish will change before it happens.
+0.3.0
+1 August 2026
+Adds custom content ordering, section page editing and stricter safeguards for publishing and file writes.
+0.2.0
+23 July 2026
+Adds file snapshots, front matter editing and per-target publish status.
+0.1.0
+12 July 2026
+The first release of HugoKit.

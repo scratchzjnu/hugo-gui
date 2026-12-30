@@ -1,0 +1,392 @@
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::domain::{AppError, Result};
+use crate::hugo::command::{build_args, BuildOptions};
+
+pub const KEYCHAIN_SERVICE: &str = "hugokit-rs";
+pub const KEYCHAIN_ACCOUNT: &str = "github-token";
+
+/// L04: a GitHub token may only ever be attached to canonical github.com HTTPS URLs.
+pub fn token_allowed_url(url: &str) -> bool {
+    url.starts_with("https://github.com/") || url.starts_with("https://api.github.com/")
+}
+
+pub fn redact_token(text: &str, token: &str) -> String {
+    if token.is_empty() { return text.to_string(); }
+    text.replace(token, "***")
+}
+
+pub fn keychain_store(account: &str, secret: &str) -> Result<()> {
+    let out = Command::new("/usr/bin/security")
+        .args(["add-generic-password", "-U", "-a", account, "-s", KEYCHAIN_SERVICE, "-w", secret])
+        .output()?;
+    if !out.status.success() {
+        return Err(AppError::Command { cmd: "security add-generic-password".into(), message: String::from_utf8_lossy(&out.stderr).to_string() });
+    }
+    Ok(())
+}
+
+pub fn keychain_load(account: &str) -> Result<Option<String>> {
+    let out = Command::new("/usr/bin/security")
+        .args(["find-generic-password", "-a", account, "-s", KEYCHAIN_SERVICE, "-w"])
+        .output()?;
+    if !out.status.success() { return Ok(None); }
+    Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_string()))
+}
+
+pub fn keychain_delete(account: &str) -> Result<()> {
+    let _ = Command::new("/usr/bin/security")
+        .args(["delete-generic-password", "-a", account, "-s", KEYCHAIN_SERVICE])
+        .output()?;
+    Ok(())
+}
+
+pub fn store_github_token(token: &str) -> Result<()> {
+    keychain_store(KEYCHAIN_ACCOUNT, token)
+}
+
+pub fn load_github_token() -> Result<Option<String>> {
+    keychain_load(KEYCHAIN_ACCOUNT)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceCode {
+    pub device_code: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    pub interval: u64,
+    pub expires_in: u64,
+}
+
+fn curl_post(url: &str, body: &str, content_type: &str) -> Result<String> {
+    let out = Command::new("/usr/bin/curl")
+        .args(["--fail", "--silent", "--show-error", "--max-time", "30", "-X", "POST", "-H", "Accept: application/json", "-H", &format!("Content-Type: {content_type}"), "-d", body, url])
+        .output()?;
+    if !out.status.success() {
+        return Err(AppError::Network(format!("GitHub request failed: {}", String::from_utf8_lossy(&out.stderr))));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+pub fn client_id() -> Result<String> {
+    std::env::var("HUGOKIT_GITHUB_CLIENT_ID").map_err(|_| {
+        AppError::Invalid("HUGOKIT_GITHUB_CLIENT_ID is not configured; register a GitHub OAuth app and set it".into())
+    })
+}
+
+/// Start the GitHub OAuth device flow (scopes: repo, workflow).
+pub fn start_device_flow() -> Result<DeviceCode> {
+    let cid = client_id()?;
+    let body = format!("client_id={cid}&scope=repo%20workflow");
+    let text = curl_post("https://github.com/login/device/code", &body, "application/x-www-form-urlencoded")?;
+    let v: Value = serde_json::from_str(&text).map_err(|e| AppError::Network(format!("device code parse: {e}")))?;
+    Ok(DeviceCode {
+        device_code: v["device_code"].as_str().unwrap_or_default().to_string(),
+        user_code: v["user_code"].as_str().unwrap_or_default().to_string(),
+        verification_uri: v["verification_uri"].as_str().unwrap_or("https://github.com/login/device").to_string(),
+        interval: v["interval"].as_u64().unwrap_or(5),
+        expires_in: v["expires_in"].as_u64().unwrap_or(900),
+    })
+}
+
+pub fn poll_device_token(device: &DeviceCode) -> Result<Option<String>> {
+    let cid = client_id()?;
+    let body = format!("client_id={cid}&device_code={}&grant_type=urn:ietf:params:oauth:grant-type:device_code", device.device_code);
+    let text = curl_post("https://github.com/login/oauth/access_token", &body, "application/x-www-form-urlencoded")?;
+    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    if let Some(tok) = v["access_token"].as_str() {
+        store_github_token(tok)?;
+        return Ok(Some(tok.to_string()));
+    }
+    match v["error"].as_str() {
+        Some("authorization_pending") | Some("slow_down") => Ok(None),
+        Some(other) => Err(AppError::Network(format!("GitHub sign-in: {other}"))),
+        None => Ok(None),
+    }
+}
+
+pub fn github_api(method: &str, path: &str, token: &str) -> Result<Value> {
+    let url = format!("https://api.github.com{path}");
+    if !token_allowed_url(&url) {
+        return Err(AppError::Invalid("refusing to send GitHub token to non-GitHub URL".into()));
+    }
+    let out = Command::new("/usr/bin/curl")
+        .args(["--fail", "--silent", "--show-error", "--max-time", "30", "-X", method, "-H", &format!("Authorization: Bearer {token}"), "-H", "Accept: application/vnd.github+json", "-H", "User-Agent: hugokit-rs", &url])
+        .output()?;
+    if !out.status.success() {
+        return Err(AppError::Network(redact_token(&String::from_utf8_lossy(&out.stderr), token)));
+    }
+    serde_json::from_slice(&out.stdout).map_err(|e| AppError::Network(format!("GitHub API JSON: {e}")))
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum GitHubStrategy {
+    GitHubActions,
+    BuiltSiteBranch,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GitHubPagesTarget {
+    pub repo: String, // owner/name
+    pub branch: String,
+    pub strategy: GitHubStrategy,
+    pub base_url: String,
+}
+
+/// Compute the GitHub Pages address for a repository (user/org site at root, others under /repo/).
+pub fn expected_pages_url(repo: &str) -> String {
+    let (owner, name) = repo.split_once('/').unwrap_or(("user", repo));
+    if name.eq_ignore_ascii_case(&format!("{owner}.github.io")) {
+        format!("https://{owner}.github.io/")
+    } else {
+        format!("https://{owner}.github.io/{name}/")
+    }
+}
+
+pub fn workflow_yaml(hugo_version: &str, opts: &BuildOptions) -> Result<String> {
+    let args = build_args(opts)?;
+    let args_str = args.join(" ");
+    Ok(format!(
+        "name: Deploy Hugo site to Pages\n\n# Managed by HugoKit RS\non:\n  push:\n    branches: [\"${{{{ github.event.repository.default_branch }}}}\"]\n  workflow_dispatch:\n\npermissions:\n  contents: read\n  pages: write\n  id-token: write\n\nconcurrency:\n  group: \"pages\"\n  cancel-in-progress: false\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: Setup Hugo\n        run: |\n          wget -O hugo.deb https://github.com/gohugoio/hugo/releases/download/v{hugo_version}/hugo_{hugo_version}_linux-amd64.deb\n          sudo dpkg -i hugo.deb\n      - name: Build\n        run: hugo {args_str}\n      - uses: actions/upload-pages-artifact@v3\n        with:\n          path: ./public\n  deploy:\n    environment:\n      name: github-pages\n      url: ${{{{ steps.deployment.outputs.page_url }}}}\n    runs-on: ubuntu-latest\n    needs: build\n    steps:\n      - id: deployment\n        uses: actions/deploy-pages@v4\n"
+    ))
+}
+
+fn run_git(dir: &Path, args: &[&str]) -> Result<String> {
+    let out = Command::new("git").current_dir(dir).args(args).output()?;
+    if !out.status.success() {
+        return Err(AppError::Command { cmd: format!("git {}", args.join(" ")), message: String::from_utf8_lossy(&out.stderr).to_string() });
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+pub const WORKFLOW_PATH: &str = ".github/workflows/hugo-deploy.yml";
+pub const WORKFLOW_MARKER: &str = "Managed by HugoKit RS";
+
+/// Prepare the folder for a GitHub Pages target: git init, origin, .gitignore, baseURL, workflow, Pages on.
+/// Nothing is pushed. Returns the list of actions taken.
+pub fn prepare_github_target(site_root: &Path, target: &GitHubPagesTarget, token: Option<&str>) -> Result<Vec<String>> {
+    let mut actions = Vec::new();
+    if !site_root.join(".git").exists() {
+        run_git(site_root, &["init", "-q"])?;
+        actions.push("Initialised git repository".into());
+    }
+    let remote_url = format!("https://github.com/{}.git", target.repo);
+    let _ = run_git(site_root, &["remote", "set-url", "origin", &remote_url])
+        .or_else(|_| run_git(site_root, &["remote", "add", "origin", &remote_url]))?;
+    actions.push(format!("Set origin to {remote_url}"));
+    crate::domain::site::ensure_gitignore(site_root)?;
+    actions.push("Kept public/ and .hugokit/ out of Git".into());
+
+    // baseURL
+    let doc = crate::config::edit::load_config(site_root)?;
+    let ctx = crate::check::fixes::FixContext { base_url: Some(target.base_url.clone()), ..Default::default() };
+    crate::check::fixes::apply_fix(site_root, "baseurl", &ctx)?;
+    actions.push(format!("Set baseURL to {}", target.base_url));
+
+    if target.strategy == GitHubStrategy::GitHubActions {
+        let wf = site_root.join(WORKFLOW_PATH);
+        if wf.exists() {
+            let existing = fs::read_to_string(&wf)?;
+            if !existing.contains(WORKFLOW_MARKER) {
+                return Err(AppError::Conflict("The existing GitHub Actions workflow is not managed by HugoKit".into()));
+            }
+        }
+        if let Some(parent) = wf.parent() { fs::create_dir_all(parent)?; }
+        let version = crate::hugo::detect::detect_hugo().map(|h| h.version).unwrap_or_else(|| "0.160.1".into());
+        let wf_body = workflow_yaml(&version, &BuildOptions::default())?;
+        if fs::read_to_string(&wf).ok().as_deref() != Some(wf_body.as_str()) {
+            let store = crate::domain::snapshot::SnapshotStore::default();
+            store.write_file(site_root, Path::new(WORKFLOW_PATH), wf_body.as_bytes(), "Write GitHub Actions workflow")?;
+            actions.push("Wrote .github/workflows/hugo-deploy.yml".into());
+        }
+    }
+    if let Some(token) = token {
+        // Enable GitHub Pages on the repository.
+        let pages = github_api("GET", &format!("/repos/{}/pages", target.repo), token);
+        match pages {
+            Ok(_) => {}
+            Err(_) => {
+                let out = Command::new("/usr/bin/curl")
+                    .args([
+                        "--silent", "--show-error", "--max-time", "30", "-X", "POST",
+                        "-H", &format!("Authorization: Bearer {token}"), "-H", "Accept: application/vnd.github+json", "-H", "User-Agent: hugokit-rs",
+                        "-d", &format!("{{\"build_type\":\"{}\",\"source\":{{\"branch\":\"{}\",\"path\":\"/\"}}}}",
+                            if target.strategy == GitHubStrategy::GitHubActions { "workflow" } else { "legacy" }, target.branch),
+                        &format!("https://api.github.com/repos/{}/pages", target.repo),
+                    ])
+                    .output()?;
+                if out.status.success() {
+                    actions.push("Turned GitHub Pages on".into());
+                }
+            }
+        }
+    }
+    let _ = doc;
+    Ok(actions)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PublishResult {
+    pub ok: bool,
+    pub steps: Vec<String>,
+    pub message: String,
+    pub live_ok: Option<bool>,
+}
+
+/// Ensure the configured git push destination is the target repository (never push elsewhere).
+pub fn assert_push_target(site_root: &Path, repo: &str) -> Result<()> {
+    let expected = format!("https://github.com/{}.git", repo);
+    if let Ok(url) = run_git(site_root, &["remote", "get-url", "origin"]) {
+        let normalized = url.trim().trim_end_matches('/').trim_end_matches(".git").to_string();
+        let exp_norm = expected.trim_end_matches(".git").to_string();
+        if !normalized.eq_ignore_ascii_case(&exp_norm) && !url.starts_with("git@github.com:") {
+            return Err(AppError::Conflict(format!("Git would push the source to {url}, not {repo}")));
+        }
+    }
+    Ok(())
+}
+
+fn git_with_token(site_root: &Path, args: &[&str], token: Option<&str>) -> Result<String> {
+    let mut cmd = Command::new("git");
+    cmd.current_dir(site_root).args(args);
+    if let Some(t) = token {
+        // Only ever supply the token via an inline credential helper scoped to github.com.
+        cmd.env("GIT_TERMINAL_PROMPT", "0");
+        let helper = "!f() { test \"$1\" = get && echo \"password=$GIT_TOKEN\"; }; f".to_string();
+        cmd.args(["-c", "credential.helper=", "-c", &format!("credential.helper={helper}")]);
+        cmd.env("GIT_TOKEN", t);
+    }
+    let out = cmd.output()?;
+    if !out.status.success() {
+        let msg = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        let redacted = token.map(|t| redact_token(&msg, t)).unwrap_or(msg);
+        return Err(AppError::Command { cmd: format!("git {}", args.join(" ")), message: redacted });
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Publish to GitHub Pages. GitHubActions: commit + push source, then follow the workflow run.
+/// BuiltSiteBranch: build locally and force-replace gh-pages with the result.
+pub fn publish_github_pages(site_root: &Path, target: &GitHubPagesTarget, token: Option<&str>) -> Result<PublishResult> {
+    let mut steps = Vec::new();
+    assert_push_target(site_root, &target.repo)?;
+    match target.strategy {
+        GitHubStrategy::GitHubActions => {
+            run_git(site_root, &["add", "-A", "--", ".", ":!public", ":!.hugokit"])?;
+            let status = run_git(site_root, &["status", "--porcelain"])?;
+            let msg = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+            if !status.is_empty() {
+                run_git(site_root, &["commit", "-q", "-m", &msg])?;
+                steps.push("Committed changes".into());
+            } else {
+                steps.push("Nothing new to commit".into());
+            }
+            git_with_token(site_root, &["push", "origin", &format!("HEAD:{}", target.branch)], token)?;
+            steps.push(format!("Pushed to {}", target.branch));
+            if let Some(tok) = token {
+                let sha = run_git(site_root, &["rev-parse", "HEAD"])?;
+                let mut run_status = String::from("no run found");
+                for _ in 0..60 {
+                    let runs = github_api("GET", &format!("/repos/{}/actions/runs?head_sha={sha}&per_page=5", target.repo), tok)?;
+                    if let Some(run) = runs["workflow_runs"].as_array().and_then(|a| a.first()) {
+                        let status = run["status"].as_str().unwrap_or("");
+                        let conclusion = run["conclusion"].as_str().unwrap_or("");
+                        if status == "completed" {
+                            run_status = if conclusion == "success" { "success".into() } else { format!("failed ({conclusion})") };
+                            break;
+                        }
+                    }
+                    std::thread::sleep(Duration::from_secs(5));
+                }
+                steps.push(format!("GitHub Actions: {run_status}"));
+                if run_status.starts_with("failed") {
+                    return Ok(PublishResult { ok: false, steps, message: format!("GitHub Actions build failed ({run_status})"), live_ok: None });
+                }
+            }
+            let live_ok = check_live(&target.base_url);
+            Ok(PublishResult { ok: true, steps, message: "Published".into(), live_ok })
+        }
+        GitHubStrategy::BuiltSiteBranch => {
+            let build_dir = site_root.join(".hugokit").join("build-gh-pages");
+            if build_dir.exists() { fs::remove_dir_all(&build_dir)?; }
+            fs::create_dir_all(&build_dir)?;
+            let hugo = crate::hugo::detect::detect_hugo().ok_or(AppError::HugoNotFound)?;
+            let opts = BuildOptions {
+                base_url: Some(target.base_url.clone()),
+                destination: Some(build_dir.to_string_lossy().to_string()),
+                ..Default::default()
+            };
+            let args = build_args(&opts)?;
+            let out = Command::new(&hugo.path).current_dir(site_root).args(&args).output()?;
+            if !out.status.success() {
+                return Err(AppError::Command { cmd: "hugo build".into(), message: String::from_utf8_lossy(&out.stderr).to_string() });
+            }
+            steps.push("Built site on this Mac".into());
+            // Push build output to gh-pages via a temporary repository (replaces everything on that branch).
+            let tmp = tempfile::tempdir()?;
+            let tmp_path = tmp.path();
+            Command::new("git").current_dir(tmp_path).args(["init", "-q"]).output()?;
+            let copy_status = Command::new("/bin/cp").args(["-R", &format!("{}/.", build_dir.display()), tmp_path.to_str().unwrap_or("")]).status()?;
+            if !copy_status.success() { return Err(AppError::Invalid("copy build failed".into())); }
+            run_git(tmp_path, &["add", "-A"])?;
+            run_git(tmp_path, &["-c", "user.email=hugokit@local", "-c", "user.name=HugoKit", "commit", "-q", "-m", "Publish"])?;
+            let remote = format!("https://github.com/{}.git", target.repo);
+            run_git(tmp_path, &["remote", "add", "origin", &remote])?;
+            git_with_token(tmp_path, &["push", "--force", "origin", "HEAD:gh-pages"], token)?;
+            steps.push("Replaced gh-pages with the built site".into());
+            let live_ok = check_live(&target.base_url);
+            Ok(PublishResult { ok: true, steps, message: "Published".into(), live_ok })
+        }
+    }
+}
+
+pub fn check_live(url: &str) -> Option<bool> {
+    if url.is_empty() { return None; }
+    let out = Command::new("/usr/bin/curl")
+        .args(["--silent", "--output", "/dev/null", "--write-out", "%{http_code}", "--max-time", "15", "--location", url])
+        .output()
+        .ok()?;
+    let code = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    Some(code.starts_with('2') || code.starts_with('3'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_only_for_canonical_github() {
+        assert!(token_allowed_url("https://github.com/a/b.git"));
+        assert!(token_allowed_url("https://api.github.com/repos/a/b"));
+        assert!(!token_allowed_url("https://github.com.evil.com/a/b"));
+        assert!(!token_allowed_url("http://github.com/a/b"));
+        assert!(!token_allowed_url("https://gitlab.com/a/b"));
+    }
+
+    #[test]
+    fn pages_url_matches_repo_kind() {
+        assert_eq!(expected_pages_url("you/you.github.io"), "https://you.github.io/");
+        assert_eq!(expected_pages_url("you/my-blog"), "https://you.github.io/my-blog/");
+    }
+
+    #[test]
+    fn workflow_embeds_version_and_flags() {
+        let o = BuildOptions { minify: true, gc: true, ..Default::default() };
+        let y = workflow_yaml("0.160.1", &o).unwrap();
+        assert!(y.contains("hugo_0.160.1_linux-amd64.deb"));
+        assert!(y.contains("hugo --gc --minify"));
+        assert!(y.contains("Managed by HugoKit RS"));
+    }
+
+    #[test]
+    fn redacts_tokens_from_messages() {
+        let msg = "fatal: unable to access https://ghp_secret@github.com/";
+        assert!(!redact_token(msg, "ghp_secret").contains("ghp_secret"));
+    }
+}

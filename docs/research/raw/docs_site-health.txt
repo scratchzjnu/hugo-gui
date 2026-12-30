@@ -1,0 +1,142 @@
+URL: https://hugokit.com/docs/site-health/
+
+Working in the app
+Checking your site
+Find broken links, missing alt text, large images and old config keys, and see what the score counts.
+Last updated
+23 December 2026
+Site › Check
+is one list of what is worth fixing in a site, with the worst first. Open it with
+⌥⌘P
+. (Earlier versions called this Site Health.)
+HugoKit builds the site in a folder of its own each time, with the flags you publish with, so the list is about the site as it goes online. Neither your files nor
+public/
+change. The list is made again when you open it, unless the last look was less than a minute ago, and
+Check Again
+does it at any time.
+What is in the list
+Everything that could stop a publish comes along: the build,
+baseURL
+, templates, Git and the rest of
+what HugoKit checks before you publish
+. The list also has these warnings:
+Warning
+What it means
+Broken internal link
+A link to a page Hugo didn’t make. Links that start with
+/
+or with the site’s own address are followed; relative ones, such as
+../about/
+, aren’t.
+Image missing alt text
+A file in
+content/
+has an image written as
+![](…)
+.
+Large image
+An image in
+static/
+or
+assets/
+is over 500 KB.
+No favicon
+There is no
+favicon.ico
+,
+.png
+or
+.svg
+in
+static/
+or
+assets/
+.
+Deprecated config key
+The config has
+pygmentsStyle
+,
+pygmentsCodeFences
+,
+blackfriday
+,
+canonifyURLs
+or
+metaDataFormat
+.
+Tag or category spelled in several ways
+Attention
+and
+attention
+, for example. Hugo makes one page for them, under one of the names.
+Build time regression
+The last build took more than twice as long as recent builds on average.
+Missing title
+Pages lack a
+title
+.
+And these notes:
+Note
+What it means
+Missing date or draft flag
+Pages lack a
+date
+or a
+draft
+field.
+High draft ratio
+More than half of the pages are drafts.
+Search index may be stale
+A page is newer than the site’s Pagefind index.
+A missing field is one row, however many pages lack it, with the number of files and an example.
+Fixing from the list
+A fix
+shows the lines it changes before it writes them.
+What each one does
+.
+Open Config
+is there when only you know the answer, such as the site’s address.
+Use “Attention”
+writes a tag or category that way in every file that has it. The files from before are under
+Site › History
+.
+The other rows name the page or the file, and you fix them there.
+How the score works
+The score is 100, less what is in the list:
+Takes off
+Error
+10
+Stops a publish
+Warning
+5
+Worth fixing
+Note
+2
+Worth knowing
+It is green from 80, orange from 50 and red below that, and it can’t go under 0. A note you have decided to live with still counts. While the site doesn’t build there is no score, since most of it hasn’t been looked at.
+The line under
+Check
+in the column has the same in short:
+1 error · 2 notes
+, or
+No problems
+.
+The numbers under the list
+Build time
+,
+Pages
+,
+Assets
+and
+Search:
+how long the build took, how many HTML files it made, how much everything in it takes up, and the size of the Pagefind index, if there is one.
+Last build:
+when Hugo last built the site, and with which version. If a build has failed since, or the Hugo on your Mac hasn’t built the site yet, it says so.
+Build trend:
+the last 14 builds.
+Deprecations:
+what Hugo has marked as on its way out in your templates and config, one row for each.
+Tags and categories:
+every one in the site. Rename one, and it changes on every page.
+All docs
+Something missing? Email me.

@@ -1,0 +1,71 @@
+URL: https://hugokit.com/docs/hugo-drafts-not-showing/
+
+Fixing common Hugo problems
+Your post doesn’t show up
+The file exists, but Hugo has left it out of the build. One of three publication states usually explains it.
+Last updated
+24 December 2026
+The content file exists and the build succeeds, but Hugo does not generate the page.
+In most cases, one of three page states explains it: draft, future-dated or expired.
+1. It’s a draft
+---
+title: "My post"
+draft: true    ← here
+---
+hugo new
+writes
+draft: true
+into every file it creates, and it’s easy to forget it’s there. Drafts are excluded from every build, including the dev server.
+Two ways forward. Publish it:
+draft: false
+Or keep it a draft and tell the server to render drafts anyway:
+hugo server --buildDrafts
+--buildDrafts
+includes the page in that server run without changing
+draft: true
+in the file.
+2. It’s dated in the future
+date: 2027-01-01
+Hugo skips pages whose
+date
+is later than the build time. Check the year and time zone when the date was not meant as a schedule.
+hugo server --buildFuture
+A scheduled page appears only after the site is built again following its publication date. Use a scheduled build or rebuild manually.
+3. It’s expired
+expiryDate: 2024-01-01
+After
+expiryDate
+, Hugo excludes the page from the build.
+hugo server --buildExpired
+Check what Hugo actually sees
+hugo list drafts
+hugo list future
+hugo list expired
+If the file appears in one of these lists, its publication state explains the missing page. Otherwise check its location, page kind and template; see
+Hugo builds fine, but the page is blank
+.
+The flag that publishes your drafts by accident
+There’s a difference between passing
+--buildDrafts
+on the command line and putting this in your config:
+buildDrafts = true
+The command-line flag affects one build.
+buildDrafts = true
+in the configuration affects local and production builds until the setting is changed.
+In HugoKit:
+Drafts
+, over the list in
+Pages
+, shows every draft.
+Include drafts
+,
+Include future content
+and
+Include expired content
+under
+Site › Server
+are for the preview alone.
+Site › Publishing
+has the same three for what goes online, and they are off until you turn them on.
+All docs
+Something missing? Email me.

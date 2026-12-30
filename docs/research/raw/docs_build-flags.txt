@@ -1,0 +1,72 @@
+URL: https://hugokit.com/docs/build-flags/
+
+Publishing
+Build flags
+Choose the Hugo flags and the environment a site is built with when you publish it.
+Last updated
+23 December 2026
+Every publish builds the site first.
+Build
+under
+Site › Publishing
+stores the Hugo flags for each site, and
+Show command
+shows the resulting command.
+The flags
+Setting
+Flag
+Default
+Minify output
+--minify
+On
+Clean cache after build
+--gc
+On
+Include drafts
+--buildDrafts
+Off
+Include future content
+--buildFuture
+Off
+Include expired content
+--buildExpired
+Off
+Clean output folder
+--cleanDestinationDir
+Off
+Add git info to pages
+--enableGitInfo
+Off
+Environment
+--environment
+Hugo’s own
+Drafts, future and expired content have toggles of their own under
+Site › Server
+, so showing a draft while you work doesn’t publish it.
+The environment field
+Environment
+decides which part of
+config/
+Hugo builds with. The menu has
+Default
+, the environments that have a folder in the site’s
+config/
+, and
+Custom…
+for a name of your own.
+A custom name can have letters, numbers, hyphens and underscores. HugoKit doesn’t pass on anything else, so a name that starts with
+-
+or contains a space never reaches the command.
+Where it applies
+Build flags belong to the
+site
+, not the target. A build on your Mac uses them, whether it goes to GitHub Pages or over FTP or SFTP, and so does the workflow HugoKit sets up for GitHub Actions.
+The check
+before a publish builds with the same flags and environment.
+The walkthroughs:
+Publishing to GitHub Pages
+·
+Publishing over SFTP
+.
+All docs
+Something missing? Email me.

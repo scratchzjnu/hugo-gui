@@ -1,0 +1,78 @@
+URL: https://hugokit.com/docs/editing-your-config/
+
+Working in the app
+Editing your config
+Edit a site’s TOML, YAML or JSON config as fields or raw text, and see the lines that change before you save.
+Last updated
+24 December 2026
+Site › Config
+opens the site’s configuration as a form or as text. In both, the lines you change are shown before you save them.
+Two tabs, one file
+HugoKit edits the config file in the site’s root – TOML, YAML or JSON; the format is detected from the file, not assumed.
+Structured
+– a form, grouped into sections:
+Basics
+,
+Build
+,
+Author
+,
+Params
+,
+Markup
+,
+Taxonomies
+,
+Main Menu
+and
+Additional Fields
+. The chips across the top jump to a section.
+Raw
+– the file as text, for anything the form doesn’t cover.
+The two tabs are the same document. Type a key in Raw, and it turns up in the form; change a field in the form, and it’s in the raw text.
+Language
+reads and writes
+locale
+, the name Hugo has used since 0.158. A site that still has
+languageCode
+keeps it.
+Additional Fields
+has the keys HugoKit has no field for.
+Add Field
+puts in one of Hugo’s other settings, such as
+timeZone
+or
+enableGitInfo
+, or a key of your own.
+Review before saving
+As you edit, the lines that go and the lines that come stand at the bottom of the pane, in red and green. The file on disk stays as it is until you choose
+Save
+(
+⌘S
+).
+Revert
+discards the edits.
+Unsaved edits stay when you go to another page or site, and HugoKit asks before it quits.
+If another app changes the file while you are editing it, HugoKit doesn’t overwrite it. You can reload the file, compare the two, or save yours as a copy.
+HugoKit keeps a copy of the configuration from before each save. Restore it from
+Site › History
+; see
+History and undo
+.
+Settings in a config folder
+A site can split its settings over several files in
+config/
+. HugoKit edits one file in the site’s root, so on such a site Config says where the settings are, and
+Open in Finder
+takes you to them. The server, checks and publishing read them as usual.
+When Hugo disagrees
+A mistake in the config stops Hugo from building the site. While the server runs, the log opens by itself with the error and the line it is on, and closes when the site builds again. See
+the log
+.
+What happens to the rest of the file
+In TOML, a change to a setting at the top of the file, such as the title, the address, the language or the theme, is one changed line. Everything else keeps its place, its spelling and its comments.
+A change in Pagination, Author, Params, Markup, Taxonomies, Main Menu or Additional Fields writes the file again in HugoKit’s own order, without its comments. So does any change to a YAML or JSON file. The lines at the bottom show it before you save, and
+Raw
+keeps the text as you write it.
+All docs
+Something missing? Email me.

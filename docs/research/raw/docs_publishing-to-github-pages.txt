@@ -1,0 +1,241 @@
+URL: https://hugokit.com/docs/publishing-to-github-pages/
+
+Publishing
+Publishing to GitHub Pages
+Connect a Hugo site to a GitHub repository, see what has changed and publish it, built by GitHub Actions or on your Mac.
+Last updated
+23 December 2026
+HugoKit publishes to GitHub Pages in one of two ways. Either it pushes the project, and GitHub Actions builds the site. Or it builds the site on your Mac and pushes the result to a
+gh-pages
+branch.
+Before you start
+You need a GitHub account and a repository for the site. HugoKit can’t create the repository, so make an empty one on github.com first. A private one needs a paid GitHub plan to use GitHub Pages.
+Connect GitHub
+Go to
+Settings › Accounts
+, click
+Sign In…
+and then
+Sign in with GitHub
+. HugoKit opens your browser and shows a code:
+Click the code in HugoKit to copy it.
+Paste it on the GitHub page that opened.
+Authorize HugoKit.
+The token is kept in the macOS Keychain, never in a file, and is only sent to GitHub. HugoKit asks for the
+repo
+and
+workflow
+scopes; it needs
+workflow
+to put the Actions workflow in your repository.
+Add the target
+Open
+Site › Publishing
+(
+⌘D
+) and click
+Add Target…
+there. On a site with nowhere to publish yet, the
+Publish
+button opens the same
+Publishing Setup
+:
+Where should the site go?
+Choose
+GitHub Pages
+.
+Fill in the details.
+Select the repository, and choose a publishing strategy from the table below. Give the target a name if you like; the Publish button uses it, as in
+Publish to production
+.
+Test your connection.
+Test Connection
+looks the repository up on GitHub.
+Confirm the target.
+Done
+gets the folder ready.
+Publishing strategy
+When you publish
+GitHub Actions
+HugoKit commits and pushes the full project, and GitHub builds it with a workflow HugoKit writes. This is the default.
+Built site branch
+HugoKit builds the site on your Mac and replaces
+gh-pages
+with the result. Your source branch isn’t pushed.
+Done
+makes the folder a Git repository if it isn’t one, and sets
+origin
+to the repository you chose, also when it pointed somewhere else. It writes the site’s address on GitHub Pages as
+baseURL
+in the config, keeps
+public/
+and
+.hugokit/
+out of Git, adds the workflow if GitHub is going to build the site, and turns GitHub Pages on.
+Nothing is pushed yet.
+Your files stay on your Mac until you publish.
+Publish
+Click
+Publish
+in the toolbar, or press
+⌘P
+. A panel under the button goes through four steps:
+Check
+builds the site and looks it over. Only an error stops it. See
+What HugoKit checks before you publish
+.
+Changes
+lists what is new since your last publish: what is removed first, then the pages by title with the last edited on top.
+Show All
+has every file. (Earlier versions had this as Review Changes.)
+Upload
+follows the push and, with GitHub Actions, the step the workflow has reached.
+Live
+has the site’s address, and says if it doesn’t answer.
+HugoKit stops after
+Changes
+and waits for you. The button says what it is about to send, as in
+Publish 2 Pages
+. Click it, press Return, or press
+⌘P
+once more. While it sends, you can hide the panel and write on: the toolbar shows how far it is, and a click there brings the panel back.
+Without the last click
+Turn off
+Show changes before publishing
+in
+Settings › General
+, and HugoKit sends as soon as the check is done. An error still stops it.
+With GitHub Actions
+HugoKit brings
+.github/workflows/hugo-deploy.yml
+up to date, so GitHub builds with the Hugo version on your Mac and the site’s
+build flags
+.
+It commits everything in the folder except
+public/
+and
+.hugokit/
+, with the date and time as the message.
+It pushes to the repository’s default branch. If GitHub has commits your Mac doesn’t, HugoKit pulls with rebase and pushes again.
+It follows the workflow until it is done, or for five minutes.
+Drafts are part of the source, so their files are pushed too, and in a public repository anyone can read them there. The published site leaves them out.
+When nothing has changed, the button says
+Check GitHub Actions
+and shows how the workflow went for the commit GitHub already has. If it failed,
+Open GitHub Actions
+goes to the run, where you can start it again.
+With a built site branch
+HugoKit replaces everything on
+gh-pages
+with the site it built, so nothing else can live on that branch. Your source isn’t part of the publish and needs a backup of its own.
+What Changes compares with
+GitHub Actions:
+the folder on your Mac against the branch as it is on GitHub. If GitHub doesn’t answer within ten seconds, or has commits your Mac doesn’t, HugoKit compares with your last commit and says so.
+Built site branch:
+the new build against the one this Mac published last. The first time, everything is sent.
+Git checks before a publish
+Site › Publishing
+shows the repository, the branch and the number of uncommitted changes at the top. With GitHub Actions they decide what goes online:
+Uncommitted changes go along.
+A publish commits everything in the folder, also what is half finished. Check has it as a note.
+You’re on another branch.
+HugoKit pushes the target’s branch, so what you have on yours isn’t part of it. Check warns you.
+Git would push somewhere else.
+origin
+, or a push address set in Git, leads to another repository than the target’s. That is an error, and HugoKit stops before it commits anything.
+Several targets
+A site can have more than one target: production and staging, or GitHub Pages and a web host. With several, the panel has a menu at the top where you choose one of them, or all the active ones. HugoKit remembers the one you chose, and the Publish button names it.
+The targets upload at the same time, and each shows its own result. One that fails doesn’t stop the others, and
+Try Again
+sends only to those that didn’t make it.
+Pause
+in a target’s
+⋯
+menu under
+Site › Publishing
+leaves it out when you publish to all. You can still choose it by name, and then HugoKit always waits for your click.
+Publish Here
+in the same menu publishes to that target alone, and
+Check if Live
+asks its address for an answer.
+Repository subpaths
+A repository with your own name,
+you.github.io
+, is published at the root,
+https://you.github.io/
+. Every other one gets its name as a subpath:
+my-blog
+is published at
+https://you.github.io/my-blog/
+. A path such as
+/css/main.css
+in a template then points at
+https://you.github.io/css/main.css
+, which doesn’t exist. The page loads, and its styling doesn’t.
+HugoKit writes the full address in
+baseURL
+when you add the target, and Check finds the paths that break and can
+rewrite most of them
+. To do it by hand, see
+Broken links and missing CSS after deploying to GitHub Pages
+.
+Custom domains
+On GitHub, open the repository’s
+Settings → Pages
+and enter the domain under
+Custom domain
+.
+In HugoKit, set
+baseURL
+to it, as in
+https://example.com/
+, under
+Site › Config
+.
+Done
+in Publishing Setup wrote the github.io address there, and writes it again if you edit the target.
+Use
+GitHub Actions
+for a site with its own domain. One that HugoKit builds for
+gh-pages
+gets the github.io address, whatever the config says.
+When something goes wrong
+The panel shows the message, and
+Show Log
+has the rest.
+Message
+What to do
+The GitHub token has expired
+Click
+Disconnect
+in
+Settings › Accounts
+, and sign in again.
+Your changes conflict with changes on GitHub
+The same lines were changed in both places. Resolve the rebase in a terminal, then publish again.
+The site was changed elsewhere
+GitHub refused the push, and refused it again after a pull. Click
+Try Again
+. If it comes back, check whether the branch is protected.
+GitHub Actions build failed (run #…)
+Click
+Open GitHub Actions
+and read the step that failed.
+GitHub Actions did not finish the expected workflow run within 5 minutes
+It may still be running. Open
+Actions
+in the repository on github.com.
+GitHub Actions has no run for commit …
+The workflow never started. Check that Actions is turned on for the repository.
+The existing GitHub Actions workflow is not managed by HugoKit
+The repository has a
+hugo-deploy.yml
+of its own. Rename or remove it, or choose
+Built site branch
+.
+Push timed out
+The connection to GitHub is slow or was interrupted. Click
+Try Again
+.
+All docs
+Something missing? Email me.

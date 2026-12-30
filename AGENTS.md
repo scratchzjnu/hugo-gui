@@ -1,0 +1,31 @@
+# hugokit-rs
+
+HugoKit 的 Rust 复刻：面向 macOS 的 Hugo 站点本机可视化客户端。Rust 核心领域逻辑 + Tauri 2 桌面壳，直接读写用户已有的 Hugo 项目文件，不引入账号、后端或遥测。
+
+## Commands
+
+```bash
+cargo test --workspace            # 全部 Rust 单测与集成测试
+cargo clippy --workspace --all-targets
+cargo build --release             # 原生二进制
+npm --prefix ui install && npm --prefix ui run build
+cargo tauri dev                   # 桌面开发
+cargo tauri build                 # macOS .app / .dmg
+```
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live as markdown under `.scratch/`. See `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` at the root, ADRs in `docs/adr/`. See `docs/agents/domain.md`.
+
+## Engineering discipline
+
+- 每修复一个 bug，必须新增一条 lint rule 或回归测试，并用测试与截图/日志验收。
+- 所有文件写入前必须快照；快照失败则拒绝写入。
+- 所有路径操作必须解析符号链接并限制在站点根目录内。
+- 凭据只写入 macOS Keychain，绝不写入项目文件。
