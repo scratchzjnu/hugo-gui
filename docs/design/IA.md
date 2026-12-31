@@ -67,7 +67,7 @@ Hugo 站点的日常被一条链串起来，界面按这条链组织，而不是
 | Check 空态 | "Press “Run Check” to build the site into .hugokit/ and inspect it." | 说明句 | `Run check` 按钮 |
 | Check 评分副标题 | 长命令行 | 调试信息 | 命令行进日志抽屉；卡片只留 `1.4 s · 65 pages · Hugo 0.146.2` |
 | 按钮文案 | "Save Source Settings" · "Test Connection" · "Add Output Destination…" · "Check Again" · "New Blank Theme" | 冗长/大小写不一 | `Save` · `Test` · `Add destination` · `Check again` · `New theme`；统一句首大写 |
-| 端口冲突 | "Port 1313 is in use" + 长解释 | 可留但收敛 | 标题 `Port 1313 is in use` + 两个动作 `Use 1314` / `Cancel` |
+| 端口冲突 | "Port 1313 is in use" + 长解释 | 可留但收敛 | 标题 `Port 1313 is in use` + 两个动作 `Use 1314` / `Cancel`（**issue 36 已改为顶栏下非阻断提示条，见 §4**） |
 | 配置空 / 加载中 | "Loading config…" | 可留一行 | 保留骨架行即可，不写句子 |
 | Server 区 | "Running at localhost:1313" / "Stopped" 与顶栏重复 | 重复状态 | 删除，Server 页不含运行状态 |
 | GitHub 未登录说明（UI:222） | "GitHub only issues device codes to registered OAuth Apps: create one at github.com/settings/applications …" | OAuth 机理解释（上一轮漏网） | 删；UI-SPEC §15 保留 `Client ID` 输入 + placeholder `Client ID` |
@@ -124,22 +124,23 @@ Site   ：子导航 (220) | 详情
 状态栏 (26)：⎇ 分支 · 变更数  …  ! 错误数  ·  Log
 ```
 
-全局面板（Sheet，居中遮罩）：Publish（计划 → 进行中 → 结果）、Add site（含后台配置检测）、Settings、Versions、Fix 预览、Batch edit、Port conflict、QR、Template preview、Reference、Site menu。
+全局面板（Sheet，居中遮罩）：Publish（计划 → 进行中 → 结果）、Add site（含后台配置检测）、Settings、Versions、Fix 预览、Batch edit、Media lightbox、Clean public confirm、QR、Template preview、Reference、Site menu。
+端口冲突不是 Sheet：顶栏下非阻断提示条 `Port banner`（`Use N as default` / `Stop server` / `×`），Server 页 PORT 行同步显示实际端口与 `Use N`。
 
 ## 5. 屏幕清单（drawio 页 ↔ 实现对象）
 
 | 页 | 名称 | 对应界面 | 关键内容 |
 | --- | --- | --- | --- |
 | 01 | Design System | — | 色板、字阶、间距、按钮/输入/开关/分段/胶囊/行/面板 |
-| 02 | Shell — Content | `render()` 外壳 + Content | 站点轨含运行点、**折叠控件 `‹`（折叠后顶栏左 `›`）**、顶栏三工作区、Pages 列表、Write 编辑器、状态栏；折叠态几何见 UI-SPEC §02 |
+| 02 | Shell — Content | `render()` 外壳 + Content | 站点轨含运行点、**折叠控件 `‹`（折叠后顶栏左 `›`）**、顶栏三工作区、Pages 列表（跨年日期带年份）、Write 编辑器、状态栏；折叠态几何见 UI-SPEC §02 |
 | 03 | Editor — Inspector | `renderInspector` | front matter 字段、Resources、Linked from/Outline/Versions（点击在按钮行下方展开结果区 `#inspector-extra`，不跳页）、页面动作列表 |
 | 04 | Editor — Split preview | `renderMainColumn` split | 编辑器 + 真实服务器预览并排，预览页头只留地址 |
-| 05 | Media | Media 工作区 | 网格、专辑筛选（`Images`/`Video`/`Documents` 与 01 同大小写）、选中态、右侧详情（信息 + 动作）；`＋ Add files` 走 `add_media_cmd`，`Search media` 是前端本地过滤 |
+| 05 | Media | Media 工作区 | 网格（图片卡显示真实缩略图）、专辑筛选（`Images`/`Video`/`Documents` 与 01 同大小写）、选中态、右侧详情（大图预览 + Modified + `USED BY` 页面/模板配置两类 + 动作）、点击图片打开 `Media lightbox`；`＋ Add files` 走 `add_media_cmd`，`Search media` 是前端本地过滤 |
 | 06 | Site — Config | `renderSiteSection("config")` | Structured/Raw 分段、分区表单、脏状态计数、Revert/Save；diff 在 Raw 即见，Structured 保存前用 Fix preview 同款 Sheet（不单独画页） |
 | 07 | Site — Appearance | `renderSiteSection("theme")` | 主题列表 + New theme、模板树（来源胶囊）、`Preview with ▾` 选真实内容页（`template_preview_info` 已支持 `page_path`）；预览是右卡内联帧，**不开 Sheet** |
-| 08 | Site — Server | `renderSiteSection("server")` | 端口、6 个运行标志（含 `Open in browser when starting`，须接 `set_server_options`）、维护动作 `Clear cache` / `Clean public/` / `LAN QR`（无状态文案、无启停重复） |
+| 08 | Site — Server | `renderSiteSection("server")` | 端口（冲突时显示 `Running on N (M in use)` + `Use N` 与顶栏下 `Port banner`）、6 个运行标志（含 `Open in browser when starting`，须接 `set_server_options`）、维护动作 `Clear cache` / `Clean public/`（二次确认 Sheet）/ `LAN QR`（无状态文案、无启停重复） |
 | 09 | Site — Publishing | `renderSiteSection("publishing")` | Source 区（开关/仓库/分支/Test/`Credentials…` Sheet）、Destinations 行 + ⋯（`Set up Pages` 仅 GitHub Pages 目标出现）、Build 摘要行 |
-| 10 | Site — Check | `renderCheckView` | 评分卡（一行元信息，删除现有 4 个 stat 卡片）、findings 分级、`Fix` soft（`workflow-conflict` 另有第二按钮 `Keep Actions…`） |
+| 10 | Site — Check | `renderCheckView` | 评分卡（`Site health score` + 分级摘要 + 一行元信息，删除现有 4 个 stat 卡片）、findings 分级、`Fix` soft（`workflow-conflict` 另有第二按钮 `Keep Actions…`）；首次未跑过按钮为 `Check` |
 | 11 | Site — History | `renderSiteSection("history")` | 保留份数（`set_snapshot_settings`）、操作行、展开的 diff、Undo file / Restore；`Open folder` 目标 `<site>/.hugokit/snapshots/`；**无 `Show full diff`**（后端不返回 diff 文本） |
 | 12 | Publish — Review | `publish` 模态 plan 阶段 | Check 行（`2 warnings` 点击跳 Check 页、无过滤控件）、Source 变更、Destinations 计数、Cancel / Publish |
 | 13 | Publish — Result | `publish` 模态 done 阶段 | 成功步骤时间线（`Committed 3 files`，后端不返回 hash；`workflow completed`，不报 run 号）；右侧失败变体（原因 + Try again） |
@@ -152,12 +153,13 @@ Site   ：子导航 (220) | 详情
 - 应用菜单、全局快捷键表、菜单栏图标、更新检查、崩溃恢复、诊断复制：无界面形态变化，沿用现有实现。
 - 站点列表的置顶/分组/归档菜单、语言翻译、批量编辑、Fix 预览、Versions、Template preview、QR、Reference 的**内部内容**沿用现状；本轮只统一它们的入口与外壳（Sheet 标题、按钮命名）。
 - 多语言/多主题等未在真实站点出现的能力不新增界面。
-- `Credentials…` Sheet（Publishing › Source 的凭据）、`LAN QR`（Server）、Versions / Fix preview / Batch edit / Port conflict / Site menu / Reference 的**内部内容**沿用现状，只统一外壳与入口。
+- `Credentials…` Sheet（Publishing › Source 的凭据）、`LAN QR`（Server）、Versions / Fix preview / Batch edit / Site menu / Reference 的**内部内容**沿用现状，只统一外壳与入口。
 - 独立评审列出的 19 个「已注册命令、前端零调用」的处置（保留并接入口 / 明确不做 / 删除）写进 issue 35 第 8 步，逐条有去处，不允许无声丢失。
 
 ## 7. 交接
 
-- 实施拆解与验收标准：`.scratch/hugokit-replica/issues/35-ui-ia-redesign-implementation.md`（`Status: ready-for-agent`，Owner: UI + QA）。
+- 实施拆解与验收标准：`.scratch/hugokit-replica/issues/35-ui-ia-redesign-implementation.md`（`Status: done`，Owner: UI + QA）。
+- 首次公开测试审计修复与原型回写：`.scratch/hugokit-replica/issues/36-beta-audit-fixes.md`（`Status: done`）；ADR-0009，原型 05/08/10 页与渲染图同步更新；P3 打磨与补测见 issue 37。
 - 决策记录：`docs/adr/0008-ui-information-architecture-and-prototype-first.md`。
 - 质量门槛：`docs/QUALITY-GATES.md` L19（界面改动必须挂原型页与设计系统组件）、L21（交接单必须覆盖注册命令 → 界面入口的映射）。
 - 独立评审：`docs/design/SUBAGENT-FEATURE-AUDIT.md`（子智能体以代码为准的 A–K 功能归类、重复入口与文案漏网、逐页评审、P0/P1/P2）；P0 的设计侧裁决已并入本文件、`UI-SPEC.md` 与原型，功能侧（19 命令裁决、逐页漏做项）并入 issue 35。

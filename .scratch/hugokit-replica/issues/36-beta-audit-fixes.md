@@ -73,6 +73,13 @@ Feature: Media / Server / Check / Content（公开测试审计）
 - Check finding 明细钻取与一键修复、Appearance `Preview with…` 搜索与徽标清理、未验证流程补测与第二轮盲测：归 #37。
 - 模板编辑、界面语言选项、Preview 空态说明句、History「重复 Save」与「All sections」假阳性：不做（设计如此 / 假阳性，见上表）。
 
+## Result
+
+- `Status: done`，`Owner: UI + Rust + QA`；提交 `957d021` 已推 `origin/main`。
+- 验收命令：`cargo test --lib`（158 passed）、`bash scripts/verify.sh`（ALL GREEN，含新增 3m/5 14 项守卫）、`npm --prefix ui run build`、`cargo build --release`；真实窗口截图 32–36 落 `docs/acceptance/screenshots/` 并对照原型 05/08/10 页（`REPORT.md` §8）。
+- 质量门禁：`docs/QUALITY-GATES.md` L22；`docs/adr/0009-media-thumbnail-asset-scope.md`；`GLOSSARY.md` 新增 Effective Port / Site Health Score / Media Usage；`docs/design/UI-SPEC.md` §3/§4/§5/§6 与 `docs/design/IA.md` §4/§5/§6/§7 已同步，原型 05/08/10 页与对应 `renders/` 已回写。
+- 已知遗留（不属本单）：P3 打磨、Check 明细钻取、未验证流程补测与第二轮盲测归 issue 37（`Status: needs-triage`）。
+
 ## Comments
 
 - 2026-12-31 用户 Q1–Q6「全部同意」：#36 范围、ADR-0009 站点根受限 asset scope（回退方案为 base64 命令）、应用内灯箱 + qlmanage 失败回退、USED BY 扩大四类来源、端口冲突非阻断化、Check 分级摘要与真实配置文件名。P3 与补测归 #37。

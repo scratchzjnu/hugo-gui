@@ -241,6 +241,26 @@ grep -q 'protocol-asset' "$ROOT/src-tauri/Cargo.toml" \
   && [ -f "$ROOT/docs/acceptance/REPORT-BETA-01.md" ]
 check $? "issue 36 beta-audit fixes: site-scoped asset thumbnails, expanded media usage, non-blocking port banner, check severity naming, CJK count, clean confirmation"
 
+step "3n/5 beta audit documentation sync (L22): prototype + IA + UI-SPEC + glossary + gates + result"
+grep -q 'L22' "$ROOT/docs/QUALITY-GATES.md" \
+  && grep -q 'Site health score' "$ROOT/docs/design/UI-SPEC.md" \
+  && grep -q 'Media lightbox' "$ROOT/docs/design/UI-SPEC.md" \
+  && grep -q 'convertFileSrc' "$ROOT/docs/design/UI-SPEC.md" \
+  && grep -q 'Port banner' "$ROOT/docs/design/IA.md" \
+  && ! grep -q 'Batch edit / Port conflict / Site menu' "$ROOT/docs/design/IA.md" \
+  && grep -q 'Effective Port' "$ROOT/GLOSSARY.md" \
+  && grep -q 'Site Health Score' "$ROOT/GLOSSARY.md" \
+  && grep -q 'Media Usage' "$ROOT/GLOSSARY.md" \
+  && ! grep -q '含端口冲突询问模态' "$ROOT/docs/acceptance/PARITY.md" \
+  && grep -q 'L01–L22' "$ROOT/docs/acceptance/REPORT.md" \
+  && grep -q 'L01–L22' "$ROOT/README.md" \
+  && grep -q '^## Result' "$ROOT/.scratch/hugokit-replica/issues/36-beta-audit-fixes.md" \
+  && grep -q '^Status: done' "$ROOT/.scratch/hugokit-replica/issues/36-beta-audit-fixes.md" \
+  && grep -q 'issue 36' "$ROOT/docs/design/IA.md" \
+  && [ "$(grep -o '<diagram ' "$ROOT/docs/design/prototype/hugokit-rs-ui-prototype.drawio" | wc -l | tr -d ' ')" = "16" ] \
+  && [ "$(ls "$ROOT/docs/design/prototype/renders"/*.jpg 2>/dev/null | wc -l | tr -d ' ')" = "16" ]
+check $? "docs sync: prototype 05/08/10 + renders, IA, UI-SPEC, glossary, QUALITY-GATES L22, issue 36 Result, PARITY/REPORT/README"
+
 step "4/5 release build"
 (cd "$ROOT/src-tauri" && cargo build --release 2>&1 | tail -1)
 check $? "cargo build --release"

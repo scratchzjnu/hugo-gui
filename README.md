@@ -4,7 +4,7 @@
 
 - 复刻范围：HugoKit 的 F01–F12 全部功能域，见 [`docs/research/FEATURE-INVENTORY.md`](docs/research/FEATURE-INVENTORY.md)
 - 验收状态：`docs/acceptance/REPORT.md`、`docs/acceptance/PARITY.md`
-- 工程质量门槛：`docs/QUALITY-GATES.md`（L01–L14，每条都来自一次真实缺陷）
+- 工程质量门槛：`docs/QUALITY-GATES.md`（L01–L22，每条都来自一次真实缺陷）
 
 ## 功能
 
@@ -75,7 +75,7 @@ live-hosts 默认跳过 3 个需要真实 GitHub 仓库或人工批准、读取�
 | --- | --- |
 | [`docs/acceptance/REPORT.md`](docs/acceptance/REPORT.md) | 验收报告：自动化检查、逐轮实机验证与真实缺陷记录 |
 | [`docs/acceptance/PARITY.md`](docs/acceptance/PARITY.md) | 与 HugoKit 的逐项功能对照及差异说明 |
-| [`docs/QUALITY-GATES.md`](docs/QUALITY-GATES.md) | L01–L14 质量门槛与对应守卫 |
+| [`docs/QUALITY-GATES.md`](docs/QUALITY-GATES.md) | L01–L22 质量门槛与对应守卫 |
 | [`docs/research/FEATURE-INVENTORY.md`](docs/research/FEATURE-INVENTORY.md) | HugoKit 功能盘点与复刻范围决策 |
 | [`docs/adr/`](docs/adr/) | 架构决策记录（Rust+Tauri、Hugo 探测与自动配置、字节忠实写入与快照、隔离构建与发布） |
 | [`docs/team/TEAM.md`](docs/team/TEAM.md) | 产品/工程团队角色与协作约定 |

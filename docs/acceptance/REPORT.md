@@ -81,7 +81,7 @@ ALL GREEN
 | F04 `[[`/`{{` 语义对齐 | `[[` 改为站点页面链接补全（`S.pages` 按标题/路径过滤，插入 `[Title]({{< relref "posts/hello" >}})`）；`{{` 改为站点短代码优先（`pages::site_shortcodes` 扫 `layouts/shortcodes` + `themes/*/layouts/shortcodes`，`site_completions_cmd` 下发）再内置 10 个兜底；`{{ .` 仍为 12 个模板片段 | `ui/tests/complete.test.mjs` 8 项通过；Rust `site_shortcodes_lists_layouts_and_themes` |
 | F04 setext 大纲 | `pages::outline` 识别 `===`/`---` 下划线标题（前行为普通文本才算；空行后分隔线、列表项、围栏内不算），行号为标题行 | `outline_recognises_setext_headings_only_when_underlined`；原 ATX 测试保持通过 |
 | F05 文件夹递归导入 | `media::import_dropped` 对目录用 `WalkDir` 收集全部非隐藏文件（`filter_entry` 跳过 `.` 开头），排序后逐个 `add_media_file` | `dropped_files_import_to_library_or_beside_the_page` 扩展：嵌套 `trip/day2/street.png` 入库、`.DS_Store` 不入库 |
-| F03 端口冲突询问模态 | `startServer` 发现实际端口与设置不同时打开 `port-conflict` 模态：说明已改用 `http://localhost:<n>/`，`Keep port <n> as default`（写回 `set_server_options` + 刷新设置）或 `Stop the server` | `tsc --noEmit` + `vite build` 通过；release 冒烟启动正常 |
+| F03 端口冲突询问模态 | `startServer` 发现实际端口与设置不同时打开 `port-conflict` 模态：说明已改用 `http://localhost:<n>/`，`Keep port <n> as default`（写回 `set_server_options` + 刷新设置）或 `Stop the server`（**第十五轮 issue 36 已替换为顶栏下非阻断提示条 + Server 页实际端口，见 §8**） | `tsc --noEmit` + `vite build` 通过；release 冒烟启动正常 |
 | F09 workflow 冲突双向修复 | 新增 `workflow-conflict-actions`：保留自管 workflow，`git branch -m gh-pages gh-pages-archive`（可逆；本地无 gh-pages 或已有归档分支则拒绝且不改文件）；`FixPreview.note` 承载非文件型动作说明，UI 预览模态显示 note 并允许 Apply；finding 行给出 Fix… 与 Keep Actions… 两个按钮 | `workflow_conflict_actions_keeps_workflow_and_archives_gh_pages`、`workflow_conflict_actions_refuses_foreign_workflow`；原 `workflow-conflict` 两测保持通过 |
 | F10 device flow / runs 轮询实跑 | `poll_device_token_raw` 抽出不写钥匙串的轮询；`poll_workflow_run` 抽出 runs 轮询；`api_base`/`oauth_base` 仅测试期可由 `HUGOKIT_GITHUB_API_BASE` / `HUGOKIT_GITHUB_OAUTH_BASE` 覆盖且只接受 `http://127.0.0.1:`；环境变量用例由 `ENV_LOCK` 串行 | 回环 HTTP 服务 + 真 curl：`device_flow_round_trip_over_http`（设备码→authorization_pending→slow_down→access_token）、`workflow_run_polling_follows_status_until_completion`、`workflow_run_polling_reports_failure_and_timeout` |
 | 一键复验 | `scripts/verify.sh` | 输出 `ALL GREEN`（108 + 4 + 1、前端 8、冒烟心跳 `boot-ok sites=1 pages=1 targets=0 crash=none drop=true dom=3224 selected=verify000001`、1313 端口首页/文章 200） |
@@ -316,7 +316,7 @@ HugoKit RS.app/Contents/
 
 ## 6. 质量门槛
 
-`docs/QUALITY-GATES.md` 记录 L01–L14，每条来自一次真实缺陷（快照失败拒写、路径逃逸、凭据 Keychain、token 仅规范域名、tokio kill 必须 await、多行 JSON front matter、starter 创建缺 `static/css` 目录、托盘图标 PNG 合法性、前端改动必须重建内嵌资源、带凭据外部协议按客户端协议真实往返、`pub fn` 有测试不等于产品可达且子进程必须接管道、生成给外部系统执行的模板必须按其解析规则并在真实系统跑通、外部轮询区分传输失败与对方裁决并设截止时间）。
+`docs/QUALITY-GATES.md` 记录 L01–L22，每条来自一次真实缺陷（L01–L14：快照失败拒写、路径逃逸、凭据 Keychain、token 仅规范域名、tokio kill 必须 await、多行 JSON front matter、starter 创建缺 `static/css` 目录、托盘图标 PNG 合法性、前端改动必须重建内嵌资源、带凭据外部协议按客户端协议真实往返、`pub fn` 有测试不等于产品可达且子进程必须接管道、生成给外部系统执行的模板必须按其解析规则并在真实系统跑通、外部轮询区分传输失败与对方裁决并设截止时间；L15–L21：预览随选中页、Overlay 拖窗权限、站点目录与凭据密文、统一发布管线、原型先行与文案纪律、文档与 ADR 一致、交接单按命令逐条核对；L22：首次公开测试审计修复的媒体可用性、端口非阻断、Check 分级、CJK 字数与破坏性操作确认）。
 
 ## 7. 第十四轮：界面信息架构重设计落地（issue 35，2026-12-31）
 

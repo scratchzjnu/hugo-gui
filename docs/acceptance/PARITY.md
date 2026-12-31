@@ -62,7 +62,7 @@
 
 | 条目 | 状态 | 证据 |
 | --- | --- | --- |
-| Media（⌘2）content/static/assets 图片/视频/音频/PDF 缩略图；相册=父目录 | ✅ | `media::scan_media`；`content::media`(3) |
+| Media（⌘2）content/static/assets 图片/视频/音频/PDF 缩略图；相册=父目录 | ✅ | `media::scan_media`；`content::media`(3)；**第十五轮 issue 36**：图片经站点根受限 `asset://` scope 的 `convertFileSrc` 渲染真实缩略图/详情预览（ADR-0009，加载失败回退扩展名块），点击打开应用内灯箱，`Quick Look` 失败 toast 并回退；`media_usage_details` 覆盖页面/模板/配置并区分来源；守卫 `verify.sh 3m/5`、L22；截图 `screenshots/32`–`33` |
 | Add…、重复跳过、HEIC→JPEG、命名冲突编号 `stem-1.ext` | ✅ | `add_media_file`、`convert_heic_to_jpeg`（sips）；`content::media` |
 | 重命名同步更新引用页、删除提示引用页、New Album | ✅ | `rename_media`（先快照批写引用页再改名）、`trash_media` 返回引用页、`new_album`；UI 按钮齐全 |
 | Quick Look（空格）、方向键浏览、Return 重命名、⌘⌫ 移入废纸篓 | ✅ | `quick_look_media`（`qlmanage -p`）+ 媒体网格 `onKey`（←→±1、↑↓±4、Space、Return、⌘⌫） |
@@ -123,7 +123,7 @@ Structured 表单 8 个分组 + Raw 文本同文档双向同步、TOML/YAML/JSON
 
 ## 统计
 
-- ✅ 已实现并自动化验证：F01 全部（含 `.pkg` 安装路径与站点按需自动补齐 Dart Sass）、F02 全部（含 Dart Sass Starter）、F03 全部（含端口冲突询问模态）、F04 全部（含 `[[` 页面链接 / `{{` 站点短代码动态补全与参数提示、setext 大纲）、F05 全部（文件夹递归导入、拖图按指针落点插入）、F06–F08 全部、F09 全部（10 类检查修复 + workflow 冲突双向 + 4 项 GitHub 只读 finding）、F10 全部逻辑层（取消终止子进程、FTP 每 50 文件合并登录、device flow 与 runs 轮询对回环 HTTP 真跑）、F11、F12 全部。
+- ✅ 已实现并自动化验证：F01 全部（含 `.pkg` 安装路径与站点按需自动补齐 Dart Sass）、F02 全部（含 Dart Sass Starter）、F03 全部（含端口冲突非阻断提示条与实际端口展示）、F04 全部（含 `[[` 页面链接 / `{{` 站点短代码动态补全与参数提示、setext 大纲）、F05 全部（文件夹递归导入、拖图按指针落点插入）、F06–F08 全部、F09 全部（10 类检查修复 + workflow 冲突双向 + 4 项 GitHub 只读 finding）、F10 全部逻辑层（取消终止子进程、FTP 每 50 文件合并登录、device flow 与 runs 轮询对回环 HTTP 真跑）、F11、F12 全部。
 - ✗ 未实现（0 项功能缺口）；◐ 明确简化（0 处）。
 - 第六轮（2026-12-30）关闭最后 1 处简化：Starter 改用 SCSS + Dart Sass（真实装 Sass 2.3.0 并构建通过）。同一轮借助本机 Aqua 会话做了实机界面验收（docs/acceptance/screenshots/ 7 张真实窗口/横幅截图），发现并修复 Split/模板预览 iframe 被 CSP + ATS 拦截的缺陷（verify.sh 1b 守卫）；真实弹出通知横幅；真实访问 github.com OAuth 端点取得 404 应答。
 - 第五轮（2026-12-30）关闭前一轮 4 处简化中的 3 处：`.pkg` 安装（`pkgbuild` 现造包 + 真实 0.173.2 `.pkg` 双重验证解包与执行）、短代码参数提示、拖图按指针落点。另据官方发布实测补上 Hugo 0.170+ 变更适配：取消 extended 版、仅发 `.pkg`、SCSS 必须 Dart Sass，故在所有 Hugo 调用点注入 PATH 并在需要时自动下载 Dart Sass（同时修复官方资产命名连字符、缺失 checksums 时改用 API digest、以及 Dart Sass 归档须整目录安装而非只拷 `sass` 启动脚本三处实测缺陷）。
@@ -140,3 +140,4 @@ Structured 表单 8 个分组 + Raw 文本同文档双向同步、TOML/YAML/JSON
 - 第十二轮（2026-12-31）修真实用户反馈的两条 GitHub issue（`scratchzjnu/hugo-gui#2`、`#1`），不新增功能：**#2 预览随选中页**——`Page` 新增站点相对 `url`（`page_url_path` 按 Hugo 默认 pretty-URL 推导，`slug`/`url` 覆盖生效，真实站点 65/65 页与 `public/` 对账命中），Split 与 Preview 的 iframe 改用 `pagePreviewUrl(urlOf(st), p.url)`，Preview 模式此前根本没有 iframe 现整幅渲染；**#1 窗口可拖动/双击标题栏最大化还原**——Overlay 标题栏下工具栏与品牌区补 `data-tauri-drag-region="deep"`、capability 补 `core:window:allow-start-dragging`，真实窗口几何前后对比验证（拖 x+80 / y+61、品牌区 y+40、双击最大化 `(0,25,1440,823)`、再双击还原）。`verify.sh` 新增 1c2 / 3g 守卫，并把冒烟对用户 `sites.json`/`settings.json` 的覆盖改成备份+`trap` 恢复；`lib` 146 passed + 6 ignored，前端 15 pass；截图 `screenshots/11`–`13`；QUALITY-GATES L15/L16；issue 32/33。
 - 第十三轮（2026-12-31）发布功能改进落地（issue 34，ADR-0005/0006/0007）：源码管理 × 构建产物两轴——站点级源推送开关（本地提交、可选 push、SSH>PAT>系统凭据、`git ls-remote` 诊断、站点单独凭据）、FTP/SFTP + 新增本地目录增量同步 + 外部构建零操作提醒 + GitHub Pages 双策略（Built site branch 默认 gh-pages 联动）；统一 Check→Changes（源码+产物两段）→确认→提交→推送→目的地，结构化结果与 Pause/Edit 目标；站点数据统一收进 `<site>/.hugokit/`（site.json/credentials.enc/build/manifests/snapshots）并幂等迁移，凭据库 AES-256-GCM 主密钥在钥匙串、逐条可选钥匙串；设置页 Git 检测；Add Site 选目录即后台配置检测并给建议配置参数。`lib` 155 passed + 6 ignored、前端 15、verify ALL GREEN（3h/3i/3j 守卫）、截图 14–17；QUALITY-GATES L17/L18。
 - 第十四轮（2026-12-31）界面信息架构重设计落地（issue 35）：三工作区骨架（站点轨可折叠）+ 一功能一入口 + 文案只留标签/约束/下一步；新增只读命令 `media_usage`；20+ 条机理解释句被清扫并由 `copy-guard` 测试与 `verify.sh 3l` 守卫。
+- 第十五轮（2026-12-31）首次公开测试审计修复（issue 36，ADR-0009）：真实媒体缩略图/灯箱/USED BY 扩大扫描、端口冲突非阻断提示条、Check 分级摘要与真实配置文件名、CJK 字数、`Clean public/` 二次确认、跨年日期带年份；`lib` 158 passed、`verify.sh` ALL GREEN（3m/5 14 项守卫）、截图 32–36、QUALITY-GATES L22；原始报告 `REPORT-BETA-01.md`。

@@ -72,7 +72,8 @@
 - **顶栏服务控件**：停止 = `▶ Start`（default 按钮）；运行 = `● localhost:1313 ↗`（绿字白底描边胶囊，点地址开浏览器）+ `↻`（重启）+ `■`（停止）两个 26×26 图标按钮。已运行且无错误时不显示错误数（错误数在状态栏）。
 - **顶栏 Publish ▾**：primary 按钮，高 30；菜单项：`All destinations (N)`（N=未暂停数）、分隔线、每个未暂停目的地名（带类型小字），底部 `Manage destinations…` 进 Site › Publishing。
 - **状态栏**：左 `⎇ main · 3 changes`（非仓库时 `No repository`，点开为 Source 设置），右 `! 2 errors`（仅 Check 有 error 时红字出现）+ `Log` 开关（打开时高亮）。日志抽屉高 210，沿用现有 All/Errors、复制、导出、清空。
-- **Sheet 的打开方式**：顶栏 Publish、轨底 Add site / Settings、Site › Check 的 Fix 预览、Inspector 的 Versions、页面批量等；Esc 关闭，⌘↩ 触发主按钮。
+- **Sheet 的打开方式**：顶栏 Publish、轨底 Add site / Settings、Site › Check 的 Fix 预览、Inspector 的 Versions、页面批量、Media 灯箱、Server 的 `Clean public/` 确认等；Esc 关闭，⌘↩ 触发主按钮。
+- **端口冲突提示条（非阻断）**：期望端口被占用时顶栏下方出现 `Port N in use · running on M` 一行提示条，动作 `Use M as default` / `Stop server` / `×`；不弹模态、不阻断其他操作，Esc 或下一次采纳/停服/关闭即收起并清 `S.portConflict`。Server 页 PORT 行同步显示 `Running on M (N in use)` + `Use M`。
 - **Hugo/Git 缺失**：顶栏 Publish 位置换成 `Install Hugo`（primary）；Git 缺失时 Publish 面板与 Publishing 页显示一行失败态 + `xcode-select --install` 复制按钮，其余界面照常。
 
 ## 4. 逐屏规格
@@ -84,7 +85,7 @@
   - 搜索 236,60,214×30；`＋ New` 458,60,78×30（soft 按钮）。
   - 筛选行 y98：`All sections ▾` 116×24、`All statuses ▾` 118×24（胶囊描边），右侧 `Date ↓` 11px muted。
   - 分组 Overline `NEWS · 12`（y130）；页面行自 y146 起 h56、左右 8。
-  - 元信息：`Nov 26 · 1,240 words`；草稿 pill 在标题后。
+  - 元信息：`Nov 26 · 1,240 words`（非当前年份显示 `2025 Dec 26 · …`）；草稿 pill 在标题后。
 - 编辑器（548→1280）：
   - 标题 572,62（18/600）；路径 572,90（11 mono muted）。
   - 工具行 y118：Segmented `Write | Split | Preview`（186×28）；右侧：`Find`（default，tooltip 标 ⌘F）、`Inspector` toggle、`Save ⌘S` soft（粗体）。外部编辑器入口在 Inspector 的 Page actions 里（`Open in editor`），不占工具行——Inspector 打开时编辑列只有 424 宽，工具行仍是这四项，不换行、不折叠。
@@ -108,8 +109,9 @@
 ### 05 Media
 - 顶行 y60：标题 `Media` 18/600；右侧 `Search media` 200×30、`＋ Add files` soft、`New album` default。
 - 筛选行 y100：`All albums ▾`、`Images`、`Video`、`Documents` 胶囊（选中共 accent-soft；大小写与 01 页、原型 05 一致）。`Search media` 只是前端本地过滤，不调后端。
-- 网格起点 240,138；卡片 140×140，列距 14，行距 16；缩略图 140×96 圆角 8 底 `#EFEAE2`；名称 12/600 单行；元信息 11 muted `248 KB`。选中卡片 2px accent 描边。
-- 详情面板 1004→1280（276）：预览 236×160；文件名 13/600；三行属性（Album · Dimensions · Size · Modified）；`USED BY` 一行页面名（取 `pages_using_media`）；动作 `Quick Look`、`Rename`、`Move to Trash…`（danger，底部）；快捷键提示不进界面；`＋ Add files` 接 `add_media_cmd`，拖拽移动接 `move_media`。
+- 网格起点 240,138；卡片 140×140，列距 14，行距 16；缩略图 140×96 圆角 8 底 `#EFEAE2`，图片经站点根受限 `asset://` scope 的 `convertFileSrc` 渲染真实缩略图，加载失败回退扩展名占位；名称 12/600 单行；元信息 11 muted `248 KB`。选中卡片 2px accent 描边。
+- 详情面板 1004→1280（276）：预览 236×160 同样渲染真实图片；文件名 13/600；属性行（Album · Size · Modified，Dimensions 有数据时附在 Album 行）；`USED BY` 区分两类：页面引用显示标题并可点跳 Content，模板/配置引用显示相对路径（mono 11，不可跳）；动作 `Quick Look`、`Rename`、`Move to Trash…`（danger，底部）；快捷键提示不进界面；`＋ Add files` 接 `add_media_cmd`，拖拽移动接 `move_media`。
+- **Media lightbox**：点缩略图或详情预览区打开应用内灯箱 Sheet（文件名 + `×`，大图居中，Esc 关闭）；`Quick Look` 调系统 `qlmanage -p`，失败时 toast 报错并自动回退灯箱。切换筛选若当前选中素材不在结果内，清空详情与 `USED BY`。
 
 ### 06 Site — Config
 - 子导航列 224→444（220，白底）：分组 Overline + 行（见 IA §4）。默认选中 `Config`。
@@ -125,7 +127,7 @@
 
 ### 08 Site — Server
 - 标题 `Server`。字段 `Port` 1313（100 宽）；`FLAGS` Overline：六个 Switch 行 `Include drafts`、`Include future content`、`Include expired content`、`Disable fast render`、`Preview on LAN`、`Open in browser when starting`（现有 `onchange` 只是 5 个 checkbox，需补这一个并全部经 `set_server_options`）。
-- `MAINTENANCE`：`Clear cache`、`Clean public/`（danger 文案，服务运行时禁用并给 tooltip `Stop the server first`）、`LAN QR`（打开 QR Sheet，`server_qr_cmd`；仅 `Preview on LAN` 开启且服务运行时可用）。
+- `MAINTENANCE`：`Clear cache`、`Clean public/`（danger 文案，点击弹确认 Sheet `Cancel` / `Clean public/`，服务运行时禁用并给 tooltip `Stop the server first`）、`LAN QR`（打开 QR Sheet，`server_qr_cmd`；仅 `Preview on LAN` 开启且服务运行时可用）。
 - 本页不出现运行状态、不出现 Start/Stop/Restart。
 
 ### 09 Site — Publishing
@@ -136,8 +138,8 @@
 - 外部构建目标：摘要 `Reminder only`；源推送关闭时该行次行显示 amber `Requires source push` + `Turn on` soft（直接切开关，不写说明句）。
 
 ### 10 Site — Check
-- 标题 `Check` + 右 `Check again` soft。
-- 评分卡：左大号分数 44/700（≥80 green / ≥50 amber / 其余 red）；右两行：状态 13/600（`Ready to publish` / `n issues to fix`）+ 元信息 11 muted `1.4 s · 65 pages · Hugo 0.146.2 · 14 builds`，末尾迷你趋势条（14 根 6px 竖条）；最右可留空。命令行不放这里。
+- 标题 `Check` + 右 `Check` soft（首次未跑过时）/ `Check again` soft（跑过后）。
+- 评分卡：左大号分数 44/700（≥80 green / ≥50 amber / 其余 red）；右侧 `Site health score` Overline 10 muted + 分级摘要 13/600（`error`+`warning` 计 `n issues to fix`，`note` 单独显示 `n notes`；全为 NOTE 时 `Ready to publish · n notes`）+ 元信息 11 muted `1.4 s · 65 pages · Hugo 0.146.2 · 14 builds`，末尾迷你趋势条（14 根 6px 竖条，tooltip `Recent build times`）；最右可留空。命令行不放这里。
 - **明确删除**现有 `renderCheckView` 的 4 个 stat 卡片（HTML pages / assets / build time / Hugo 版本）——它们的信息已在这一行元信息里。
 - Findings：按严重级别排序显示；每行：severity pill（`ERROR` red / `WARNING` amber / `NOTE` info）+ 标题 13/600 + detail 12 muted 单行 + 文件位置 11 mono faint；右侧 `Fix` soft（可修时）；`workflow-conflict` 类型另有第二动作 `Keep Actions…`（soft）。空列表：绿色 `0 issues` 一行，无说明句。
 
@@ -196,14 +198,14 @@
 | 列分组 | `NEWS · 12`；`POSTS · 28` |
 | 编辑器 | `Write` `Split` `Preview`；`Find`（tooltip `⌘F`）；`Inspector`；`Save ⌘S` |
 | Inspector | `PAGE`；`RESOURCES`；`PAGE ACTIONS`；`Duplicate`；`Rename / Move…`；`Translate…`；`Save as Archetype…`；`Open in editor`；`Move to Trash…` |
-| Media | `Media`；`Search media`；`Add files`；`New album`；`All albums`；`USED BY`；`Quick Look`；`Rename` |
+| Media | `Media`；`Search media`；`Add files`；`New album`；`All albums`；`USED BY`；`Quick Look`；`Rename`；`Modified` |
 | 子导航 | `Config` `Appearance` `Server` `Check` `Publishing` `History` |
 | Config | `Structured` `Raw`；`3 unsaved changes`；`Up to date`；`Revert`；`Save ⌘S` |
 | Appearance | `New theme`；`Preview with`；`Project`；`Modern` 等主题名 |
-| Server | `Port`；`Clear cache`；`Clean public/`；`Stop the server first`（tooltip） |
+| Server | `Port`；`Running on N (M in use)`；`Use N`；`Port N in use · running on M`；`Use N as default`；`Stop server`；`Clear cache`；`Clean public/`；`Cancel`；`Stop the server first`（tooltip） |
 | Publishing | `Source`；`Push on publish`；`Repository`；`Branch`；`Test`；`Credentials…`；`Connected · SSH key`；`Add destination`；`Published 2h ago`；`Paused`；`Ready`；`Reminder only`；`Requires source push`；`Turn on`；`Build`；`Edit` |
-| Check | `Check again`；`Ready to publish`；`1.4 s · 65 pages · Hugo 0.146.2`；`Fix`；`0 issues` |
-| History | `Keep 50 versions`；`Restore`；`Show full diff` |
+| Check | `Check`；`Check again`；`Site health score`；`n issues to fix · n notes`；`Ready to publish · n notes`；`Recent build times`（tooltip）；`1.4 s · 65 pages · Hugo 0.146.2`；`Fix`；`0 issues` |
+| History | `Keep 50 versions`；`Restore` |
 | Publish 面板 | `Publish`；`3 destinations`；`Check`；`Source`；`Destinations`；`Nothing to commit`；`up to date`；`Actions builds`；`Publish`；`Cancel`；`Published`；`Publish failed`；`Try again (1)`；`Done`；`Source push failed`；`Nothing was published` |
 | Add site | `Add site`；`Existing folder`；`New site`；`From Git`；`Save directory`；`Choose…`；`Starter`；`Initialise Git`；`Repository URL`；`Configuration check`；`Add site` / `Add anyway` |
 | Settings | `General` `Notifications` `GitHub` `Environment` `Updates`；`Re-run detection`→`Re-detect`；`Check for updates` |
@@ -213,7 +215,7 @@
 
 守卫作用域（避免误扫）：只约束 `ui/src/main.ts` / `ui/index.html` 里的界面字符串；**不约束**后端 `Finding.detail` 等数据文本（如 `They fall back to the build date`、`breaks sub-path sites`）与原型 16 这类非界面说明页。
 
-## 6. 实现注记（issue 35 回写，2026-12-31）
+## 6. 实现注记（issue 35 / 36 回写，2026-12-31）
 
 - **§05 Media**：`＋ Add files` 走 `add_media_cmd`，因未引入原生文件选择器，以路径输入（绝对路径一行一个）代替文件对话框，落盘目录默认 `static/media`；详情面板除 `Quick Look` / `Rename` 外多一个 `Move…` ghost（接 `move_media`，默认当前目录）；`USED BY` 由只读命令 `media_usage` 提供（页面名可点回 Content）。
 - **§03 Inspector**：`Versions` 仍以 Sheet 呈现（「不在本轮」保留现有内容）；`Linked from` / `Outline` 在 `#inspector-extra` 内联展开。
