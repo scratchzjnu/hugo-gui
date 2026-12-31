@@ -7,7 +7,7 @@
 应用侧数据原本分散：全局 `~/Library/Application Support/hugokit-rs/`（`settings.json`、`sites.json`、`snapshots/`）与站点内 `.hugokit/`（Check 构建、`build-<target>/`、`build-trend.json`、`ftp-manifest-*.json`）。用户要求：每个站点有一个单独的目录，统一管理配置文件、源码仓库与本地发布构建物；添加站点时选择站点的保存目录，选择后后台立即检测站点配置。
 
 ## 决策
-1. **站点目录 = 添加站点表单里的「保存目录」**：用户选择/新建的那个目录就是该站点的容器（Hugo 项目根）。Add Existing Site、Create New Site、Import from Git URL 的目录字段统一含义为「该站点的保存目录」；新建站点仍保留模板、配置格式、是否初始化 Git 等选项。
+1. **站点目录 = 添加站点表单里的「保存目录」**：用户选择/新建的那个目录就是该站点的容器（Hugo 项目根）。Add Existing Site 与 Create New Site 均直接填写最终保存目录（新建站点的名称取目录名，仍保留模板、配置格式、是否初始化 Git 等选项）；Import from Git URL 的 Into folder 为克隆进该目录。
 2. **选择目录后立即后台检测**：不是等提交表单，而是目录一旦选定就在后台开始配置检测，结果实时显示在表单里；检测**不阻断**添加，可稍后在站点内重跑。
    检测内容：是否识别到 Hugo 配置文件（`hugo.toml/yaml/yml/json`、`config.*` 或 `config/` 目录）及摘要、`baseURL` 是否合法、主题是否存在、Hugo 探测（路径/版本）、Git 检测（是否仓库、有无远端）、一次隔离构建冒烟。发现的问题逐条列出，提醒用户修改，并**给出修复建议与建议的配置参数值**（例如 baseURL 缺失时给 `baseURL = "https://example.com/"`、主题缺失时给 `theme = "<目录名>"`、Git 缺失时给 `xcode-select --install`）。
 3. **应用侧属于站点的一切收进 `<站点>/.hugokit/`**：

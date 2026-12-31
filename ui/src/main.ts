@@ -886,8 +886,8 @@ function renderModal(): string {
   }
   if (m.kind === "new-site") {
     return `<div class="modal-backdrop" data-close-modal="1"><div class="modal"><h3>Create New Site</h3>
-      <div class="form-row"><label>Name</label><input id="ns-name" placeholder="my-site" /></div>
-      <div class="form-row"><label>Location</label><input id="ns-parent" placeholder="/Users/you/Developer" /></div>
+      <div class="form-row"><label>Save directory</label><input id="ns-dir" placeholder="/Users/you/Sites/my-site" /></div>
+      <div class="small">The site is created in this folder (it must not exist yet); its name is the folder name.</div>
       <div class="form-row"><label>Template</label><select id="ns-template"><option value="starter">HugoKit Starter</option><option value="blank">Blank (hugo new site)</option></select></div>
       <div class="form-row"><label>Config format</label><select id="ns-format"><option>toml</option><option>yaml</option><option>json</option></select></div>
       <div class="small">Starter sections</div>
@@ -1256,8 +1256,15 @@ function bind() {
     const starter = ($("#ns-template") as HTMLSelectElement).value === "starter";
     const opt = (id: string) => !!($(id) as HTMLInputElement | null)?.checked;
     const starterOptions = { blog: opt("#ns-opt-blog"), projects: opt("#ns-opt-projects"), about: opt("#ns-opt-about"), theme_toggle: opt("#ns-opt-theme"), tags: opt("#ns-opt-tags") };
-    await call("create_site", { parent: ($("#ns-parent") as HTMLInputElement).value, name: ($("#ns-name") as HTMLInputElement).value, starter, configFormat: ($("#ns-format") as HTMLSelectElement).value, gitInit: ($("#ns-git") as HTMLInputElement).checked, starterOptions });
-    closeModal(); await refreshSites(); const added = S.sites[S.sites.length - 1]; if (added) await selectSite(added.record.id);
+    const dir = (($("#ns-dir") as HTMLInputElement).value || "").trim().replace(/\/+$/, "");
+    const name = dir.split("/").pop() || "";
+    const parent = dir.slice(0, Math.max(0, dir.length - name.length)).replace(/\/+$/, "") || "/";
+    const res = await call("create_site", { parent, name, starter, configFormat: ($("#ns-format") as HTMLSelectElement).value, gitInit: ($("#ns-git") as HTMLInputElement).checked, starterOptions });
+    closeModal(); await refreshSites(); const added = S.sites.find((x) => x.record.path === res?.path) ?? S.sites[S.sites.length - 1];
+    if (added) {
+      await selectSite(added.record.id);
+      try { const d = await call("diagnose_site_dir", { path: res?.path ?? added.record.path }); const errs = (d.findings ?? []).filter((f: any) => f.level === "error"); toast(errs.length ? `Site created — configuration check: ${errs[0].message}` : "Site created — configuration check passed"); } catch { /* toast */ }
+    }
   });
   on("#tgt-kind", "change", (e) => {
     const v = (e.target as HTMLSelectElement).value;
