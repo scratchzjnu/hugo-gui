@@ -149,6 +149,7 @@ async function boot() {
   window.addEventListener("keydown", onKey);
   await installFileDrop();
   call("ui_heartbeat", { info: `boot-ok sites=${S.sites.length} pages=${S.pages.length} targets=${S.targets.length} crash=${S.crashReport ? "shown" : "none"} drop=${S.dropReady} dom=${document.querySelector("#app")?.innerHTML.length ?? 0} selected=${S.siteId ?? "none"}` }).catch(() => null);
+  if (opened?.qa_tour) void startQaTour(String(opened.qa_tour));
 }
 
 async function refreshHugo() { S.hugo = await call("hugo_detect"); }
@@ -2276,6 +2277,48 @@ function onKey(e: KeyboardEvent) {
   else if (meta && e.key === "\\") { e.preventDefault(); ($("#rail-toggle") as HTMLElement | null)?.click(); }
   else if (e.key === "Escape" && (S.addMenu || S.pubMenu || S.listMenu || S.albumMenu || S.targetMenuId || S.historyMenu)) { S.addMenu = false; S.pubMenu = false; S.listMenu = null; S.albumMenu = false; S.targetMenuId = null; S.historyMenu = false; render(); }
   else if (e.key === "Escape" && S.modal) closeModal();
+}
+
+// ---------- QA tour (HUGOKIT_QA_TOUR="stage;stage;…") ----------
+// Drives the very same functions the shell's own buttons call, on a timer, and reports each
+// stage through ui_heartbeat. Used by screen-locked capture runs where OS input is unavailable.
+function qaBeat(info: string) { void call("ui_heartbeat", { info }).catch(() => null); }
+// Occluded WKWebViews suspend DOM timers and defer paint while the JS thread is busy, so a capture
+// run launches one stage per process and parks on a never-settling await: the event loop stays idle,
+// the painted frame is flushed, and the backend stays responsive for ui_heartbeat.
+function qaHold(): Promise<void> { return new Promise<void>(() => { (window as any).__qaHeld = true; }); }
+async function runQaStage(stage: string) {
+  if (!S.siteId) return;
+  const [a, b] = stage.split(":");
+  if (a === "content") { S.tab = "pages"; S.modal = null; S.pubMenu = false; render(); }
+  else if (a === "inspector") { S.tab = "pages"; S.showInspector = true; S.modal = null; render(); }
+  else if (a === "media") { S.tab = "media"; await loadMedia(); render(); }
+  else if (a === "media-detail") {
+    S.tab = "media"; await loadMedia(); render();
+    const first = filteredMedia()[0];
+    if (first) {
+      S.selectedMedia = first; S.mediaUsage = []; render();
+      const used = await call("media_usage", { siteId: S.siteId, path: first.path }).catch(() => []);
+      if (Array.isArray(used) && S.selectedMedia?.path === first.path) { S.mediaUsage = used; render(); }
+    }
+  }
+  else if (a === "site") { S.tab = "site"; S.section = b || "config"; S.modal = null; await loadSectionData(); render(); }
+  else if (a === "check") { S.tab = "site"; S.section = "check"; S.modal = null; render(); await runCheck(true); }
+  else if (a === "settings") { S.modal = { kind: "settings" }; S.settingsCat = b || "general"; await refreshGithub(); await refreshHugo(); await refreshGit(); render(); }
+  else if (a === "add-site") { S.modal = { kind: "add-site" }; S.addSiteTab = (b as any) || "existing"; render(); }
+  else if (a === "add-site-diag") { S.modal = { kind: "add-site" }; S.addSiteTab = "existing"; S.addSiteDiag = await call("diagnose_site_dir", { path: curSite()?.path ?? "" }).catch(() => null); render(); }
+  else if (a === "publish-menu") { S.tab = "pages"; S.modal = null; S.pubMenu = true; render(); }
+}
+async function startQaTour(spec: string) {
+  const stages = spec.split(";").map((s) => s.trim()).filter(Boolean);
+  qaBeat("tour start");
+  for (const stage of stages) {
+    qaBeat(`tour begin ${stage}`);
+    try { await runQaStage(stage); } catch { /* keep going */ }
+    qaBeat(`tour ${stage}`);
+    await qaHold();
+  }
+  qaBeat("tour done");
 }
 
 boot().catch((e) => { const app = $("#app"); if (app) app.innerHTML = `<div class="empty">Failed to start: ${esc(e)}</div>`; call("ui_heartbeat", { info: `boot-failed ${e}` }).catch(() => null); });

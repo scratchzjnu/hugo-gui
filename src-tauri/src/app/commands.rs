@@ -1397,7 +1397,9 @@ pub async fn on_app_open(state: St<'_>) -> Result<Value, String> {
         }
     }
     let crash_report = state.persisted.lock().ok().and_then(|p| p.crash_report.clone());
-    Ok(json!({ "added": added, "restarted": restarted, "crash_report": crash_report }))
+    // QA tour (screen-locked capture runs): stage list consumed by ui/src/main.ts startQaTour().
+    let qa_tour = std::env::var("HUGOKIT_QA_TOUR").ok().filter(|v| !v.trim().is_empty());
+    Ok(json!({ "added": added, "restarted": restarted, "crash_report": crash_report, "qa_tour": qa_tour }))
 }
 
 #[tauri::command]

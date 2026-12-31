@@ -321,6 +321,8 @@ HugoKit RS.app/Contents/
 ## 7. 第十四轮：界面信息架构重设计落地（issue 35，2026-12-31）
 
 - 依据 `docs/design/IA.md`、`UI-SPEC.md`、16 页 drawio 原型与 ADR-0008，八步全部落地（见 issue 35 Progress 与 Comments）：骨架 v2（224 站点轨可折叠 ⌘\、顶栏 Content·Media·Site + 服务控件 + 检查芯片 + Publish ▾、状态栏 26）、Content（筛选/排序下拉、Batch edit、56 行高、编辑工具行 Segmented、Inspector 272 含内联 extra）、Media（专辑/类型筛选、140 网格、276 详情含 USED BY / Add files / Move）、Site 六页（Config Structured/Raw + diff Sheet、Appearance 内联模板预览、Server 6 flags 自动落盘 + 维护、Publishing 三卡 + 目的地 ⋯ 菜单 + 凭据 Sheet、Check 评分卡、History Keep/Open folder/内联 diff）、Publish Sheet 640（Review/Result，无 hash / run 号）、Add site 三段 Sheet、Settings 五分类 Sheet。
+- 真实窗口截图 21–31 全部落图（`docs/acceptance/screenshots/`，方法见下）；
 - 前端单测 19→21（新增 `copy-guard.test.mjs`）；`scripts/verify.sh` 新增 `3l/5 copy guard`。后端新增只读命令 `media_usage`（包装 `pages_using_media`），其余命令契约未动。
 - 零调用命令：114 个注册命令中 UI 零调用 14 个，19 行裁决表见 issue 35 Comments（5 个接入、3 个 taxonomy 本轮不做、8 个非 UI/兼容路径保留、`site_overview` 留待 P2 删）。
-- 截图清单（`docs/acceptance/screenshots/`）：**21-content-workspace.jpg 已落图**（真实窗口，Content 工作区）。22 media-detail、23 site-config、24 site-appearance、25 site-server、26 site-publishing、27 site-check、28 site-history、29 publish-review、30 settings、31 add-site **待补**：本轮收尾时 macOS 处于锁屏，窗口可抓帧但输入派发会使 computer-use helper 卡死，无法逐页切换截图；解锁后按 issue 35 验收清单补拍，代码不动。
+- 截图清单（`docs/acceptance/screenshots/`，真实窗口帧 1280×848）：`21-content-workspace.jpg`、`22-media-detail.jpg`、`23-site-config.jpg`、`24-site-appearance.jpg`、`25-site-server.jpg`、`26-site-publishing.jpg`、`27-site-check.jpg`、`28-site-history.jpg`、`29-publish-menu.jpg`、`30-settings.jpg`、`31-add-site.jpg`。Publish Review/Result 沿用上一轮真实窗口截图 15/16。
+- 截图方法：抓图期间 macOS 锁屏，OS 输入派发不可用且被遮挡的 WKWebView 会挂起 DOM 定时器/延迟绘制；用 `HUGOKIT_QA_TOUR=<stage>` 环境变量让真实应用在启动后调用与界面按钮相同的函数切到目标页并停在已绘制的帧上（`on_app_open` 回传 `qa_tour` → `startQaTour`，每步写 `ui_heartbeat` 供定位；一进程一 stage），`caffeinate -u` 唤醒显示后由 computer-use 抓窗口帧。仅测试用的环境变量钩子，正常启动不受影响。

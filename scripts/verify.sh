@@ -177,7 +177,7 @@ step "3k/5 design deliverables: IA + UI spec + 16-page drawio prototype + handof
   && grep -q 'name="16 Navigation map"' "$ROOT/docs/design/prototype/hugokit-rs-ui-prototype.drawio" \
   && [ "$(ls "$ROOT/docs/design/prototype/renders"/*.jpg 2>/dev/null | wc -l | tr -d ' ')" = "16" ] \
   && [ -f "$ROOT/docs/adr/0008-ui-information-architecture-and-prototype-first.md" ] \
-  && grep -qE 'Status: (ready-for-agent|in-progress)' "$ROOT/.scratch/hugokit-replica/issues/35-ui-ia-redesign-implementation.md" \
+  && grep -qE 'Status: (ready-for-agent|in-progress|done)' "$ROOT/.scratch/hugokit-replica/issues/35-ui-ia-redesign-implementation.md" \
   && grep -q 'L19' "$ROOT/docs/QUALITY-GATES.md" \
   && ! grep -q 'ftp-manifest-\*.json' "$ROOT/GLOSSARY.md" \
   && ! grep -q '存放快照与本地设置' "$ROOT/GLOSSARY.md" \
