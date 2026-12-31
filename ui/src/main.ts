@@ -68,6 +68,16 @@ const S = {
   sourceStatus: null as any,
   sourceDraft: null as any,
   sourceDiag: null as any,
+  configEdits: {} as Record<string, string>,
+  configView: "structured" as "structured" | "raw",
+  buildOpen: false,
+  targetMenuId: null as string | null,
+  targetCredStatus: null as any,
+  newThemeOpen: false,
+  previewWithPage: "",
+  templatePreview: null as any,
+  historyMenu: false,
+  historyOpen: null as string | null,
   addSiteDiag: null as any,
   publishView: null as any,
   addSiteTimer: null as any,
@@ -414,7 +424,7 @@ async function loadConfig() {
   if (!S.siteId) return;
   S.config = await call("get_config", { siteId: S.siteId });
   S.configRawDraft = S.config.doc.raw;
-  S.configDiff = ""; S.configPreview = "";
+  S.configDiff = ""; S.configPreview = ""; S.configEdits = {};
 }
 async function previewConfig(updates: Record<string, string>) {
   if (!S.siteId) return;
@@ -422,10 +432,13 @@ async function previewConfig(updates: Record<string, string>) {
   S.configPreview = res.raw; S.configDiff = res.diff;
   render();
 }
-async function saveConfig() {
+async function saveConfig(skipSheet = false) {
   if (!S.siteId || !S.config) return;
-  await call("save_config_cmd", { siteId: S.siteId, expectedRaw: S.config.doc.raw, newRaw: S.configPreview || S.configRawDraft });
-  toast("Config saved"); await loadConfig(); render();
+  const raw = S.configView === "raw" ? S.configRawDraft : (S.configPreview || S.configRawDraft);
+  // Structured edits are reviewed as a diff sheet before anything is written.
+  if (!skipSheet && S.configView === "structured" && configDirtyCount() > 0) { S.modal = { kind: "config-diff" }; render(); return; }
+  await call("save_config_cmd", { siteId: S.siteId, expectedRaw: S.config.doc.raw, newRaw: raw });
+  toast("Config saved"); S.modal = null; await loadConfig(); render();
 }
 
 // ---------- check / history / publishing / themes ----------
@@ -485,15 +498,37 @@ async function doPrepareTarget(targetId: string) {
 
 // ----- source management form (Publishing › Source management) -----
 function sourceFormValues() {
+  const d: any = S.sourceDraft ?? {};
+  const stored: any = S.sourceStatus?.settings ?? {};
   return {
     enabled: !!($("#sp-enabled") as HTMLInputElement | null)?.checked,
     repo: ($("#sp-repo") as HTMLInputElement | null)?.value ?? "",
     branch: ($("#sp-branch") as HTMLInputElement | null)?.value ?? "",
-    ssh_key_path: (($("#sp-key") as HTMLInputElement | null)?.value ?? "").trim() || null,
-    token: ($("#sp-token") as HTMLInputElement | null)?.value ?? "",
-    passphrase: ($("#sp-passphrase") as HTMLInputElement | null)?.value ?? "",
-    use_keychain: !!($("#sp-keychain") as HTMLInputElement | null)?.checked,
+    ssh_key_path: (($("#sp-key") as HTMLInputElement | null)?.value ?? d.ssh_key_path ?? stored.ssh_key_path ?? "").trim() || null,
+    token: ($("#sp-token") as HTMLInputElement | null)?.value ?? d.token ?? "",
+    passphrase: ($("#sp-passphrase") as HTMLInputElement | null)?.value ?? d.passphrase ?? "",
+    use_keychain: !!($("#sp-keychain") as HTMLInputElement | null)?.checked || !!d.use_keychain,
   };
+}
+function openSourceCreds() {
+  const stored: any = S.sourceStatus?.settings ?? {};
+  const d: any = S.sourceDraft ?? {};
+  S.sourceDraft = {
+    enabled: !!($("#sp-enabled") as HTMLInputElement | null)?.checked,
+    repo: ($("#sp-repo") as HTMLInputElement | null)?.value ?? d.repo ?? stored.repo ?? "",
+    branch: ($("#sp-branch") as HTMLInputElement | null)?.value ?? d.branch ?? stored.branch ?? "",
+    ssh_key_path: d.ssh_key_path ?? stored.ssh_key_path ?? "",
+    token: d.token ?? "", passphrase: d.passphrase ?? "", use_keychain: !!d.use_keychain,
+  };
+  S.modal = { kind: "source-creds" };
+  render();
+}
+async function turnOnSourcePush() {
+  if (!S.siteId) return;
+  const cur: any = S.sourceStatus?.settings ?? { enabled: false, repo: "", branch: "", ssh_key_path: null };
+  S.sourceStatus = await call("save_source_push", { siteId: S.siteId, settings: { ...cur, enabled: true }, token: null, passphrase: null, useKeychain: false });
+  S.sourceDraft = null;
+  render();
 }
 
 async function saveSourcePush() {
@@ -905,91 +940,178 @@ function renderInspector(p: Page): string {
   </div>`;
 }
 
+function configDirtyCount(): number {
+  const orig = new Map<string, string>((S.config?.sections ?? []).flatMap((s: any) => (s.fields ?? []).map((f: any) => [f.key, String(f.value ?? "")] as [string, string])));
+  return Object.entries(S.configEdits).filter(([k, v]) => (orig.get(k) ?? "") !== String(v)).length;
+}
+async function saveServerOptions(patch: Record<string, any>) {
+  if (!S.siteId) return;
+  const opts: any = { ...(S.siteSettings?.server ?? {}), ...patch };
+  await call("set_server_options", { siteId: S.siteId, options: opts });
+  S.siteSettings = await call("get_site_settings", { siteId: S.siteId });
+}
+async function saveSnapshotKeep(keep: number) {
+  if (!S.siteId) return;
+  const cur = S.siteSettings?.snapshot ?? { enabled: true, keep_per_file: 50 };
+  await call("set_snapshot_settings", { siteId: S.siteId, settings: { enabled: cur.enabled !== false, keep_per_file: keep } });
+  S.siteSettings = await call("get_site_settings", { siteId: S.siteId });
+  S.historyMenu = false;
+  render();
+}
+function relTime(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const t = Date.parse(iso); if (isNaN(t)) return "";
+  const mins = Math.max(0, Math.round((Date.now() - t) / 60000));
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.round(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return `${Math.round(hrs / 24)}d ago`;
+}
+function histTime(iso: string): string {
+  const d = new Date(iso); if (isNaN(d.getTime())) return "";
+  const now = new Date();
+  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const dayDiff = Math.floor((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86400000);
+  if (dayDiff === 0) return `Today ${hm}`;
+  if (dayDiff === 1) return `Yesterday ${hm}`;
+  return `${MONTHS[d.getMonth()]} ${d.getDate()} ${hm}`;
+}
+
 function renderSiteSection(): string {
   if (!curSite()) return "";
   switch (S.section) {
+    case "config": {
+      const head = `<div class="pane-head"><h2>Config</h2>`;
+      if (!S.config) return `${head}</div>`;
+      const doc = S.config.doc;
+      if (doc.is_config_dir) return `${head}<button class="btn" id="reveal-site">Open in Finder</button></div>`;
+      const fname = String(doc.relative_path ?? "").split("/").pop() ?? "";
+      const sections = S.config.sections as any[];
+      const dirty = configDirtyCount();
+      const form = `<div class="cfg-form">${sections.map((sec) => `<div class="overline">${esc(sec.name)}</div>${(sec.fields ?? []).map((f: any) => `<div class="cfg-row"><label>${esc(f.key)}</label><input data-cfg="${esc(f.key)}" value="${esc(S.configEdits[f.key] ?? f.value)}" /></div>`).join("")}`).join("")}</div>`;
+      const raw = `<textarea id="cfg-raw" class="cfg-raw">${esc(S.configRawDraft)}</textarea>`;
+      return `${head}<span class="file-pill">${esc(fname)}</span><span class="spacer"></span>
+          <div class="seg"><button class="seg-btn ${S.configView === "structured" ? "active" : ""}" data-config-view="structured">Structured</button><button class="seg-btn ${S.configView === "raw" ? "active" : ""}" data-config-view="raw">Raw</button></div></div>
+        <div class="cfg-body">${S.configView === "raw" ? raw : form}</div>
+        <div class="sticky-bar"><span class="${dirty ? "dirty-count on" : "dirty-count"}">${dirty ? `${dirty} unsaved changes` : "Up to date"}</span><span class="spacer"></span>
+          <button class="btn ghost" id="revert-config" ${dirty || S.configView === "raw" ? "" : "disabled"}>Revert</button>
+          <button class="btn soft save-btn" id="save-config">Save ⌘S</button></div>`;
+    }
+    case "theme": {
+      const themes = S.themes;
+      const tree = S.templateTree;
+      const tp = S.templatePreview;
+      const pv = S.previewWithPage ? S.pages.find((p) => p.path === S.previewWithPage) : null;
+      const pageUrl = tp ? (tp.info?.use_home ? (tp.info?.origin ?? "") : `${tp.info?.origin ?? ""}${(tp.info?.page ?? "").replace(/^content\//, "").replace(/\.md$/, "/")}`) : "";
+      const right = tp
+        ? `<div class="tp-head"><span class="tp-title">Preview — ${esc(tp.layout)}</span><span class="spacer"></span><button class="btn ghost small" id="close-template-preview">Close</button></div>
+           ${tp.info?.running ? `<iframe class="tp-frame" title="Template preview" src="${esc(pageUrl)}"></iframe>` : `<div class="preview-off"><button class="btn primary" data-start-server="1">▶ Start</button></div>`}`
+        : tree.map((t) => `<div class="tpl-row ${S.selectedTemplate === t.path ? "active" : ""}" data-template="${esc(t.path)}"><span class="tpl-name">${esc(t.path)}</span><span class="pill neutral">${esc(t.source)}</span></div>`).join("") || `<div class="muted small">—</div>`;
+      return `<div class="pane-head"><h2>Appearance</h2></div>
+        <div class="appearance-grid">
+          <div class="card">
+            <div class="overline">THEME</div>
+            ${themes.map((t: any) => `<div class="theme-row"><span class="theme-dot ${t.active ? "on" : ""}"></span><span class="theme-name">${esc(t.name)}</span>${t.active ? `<span class="pill">Active</span>` : ""}</div>`).join("") || `<div class="muted small">—</div>`}
+            <button class="btn" id="toggle-new-theme">＋ New theme</button>
+            ${S.newThemeOpen ? `<div class="new-theme">
+              <div class="new-theme-row"><input id="new-theme-name" placeholder="my-theme" /><button class="btn primary small" id="create-theme">Create</button></div>
+              <label class="flag-inline"><span>Include placeholder content</span><input type="checkbox" class="switch" id="theme-placeholder" /></label>
+              <label class="flag-inline"><span>Set as active theme</span><input type="checkbox" class="switch" id="theme-activate" checked /></label>
+            </div>` : ""}
+          </div>
+          <div class="card wide">
+            <div class="card-head"><div class="overline">TEMPLATES</div><span class="spacer"></span>
+              <select id="preview-with" title="Preview with">
+                <option value="">Preview with…</option>
+                ${S.pages.map((p) => `<option value="${esc(p.path)}" ${S.previewWithPage === p.path ? "selected" : ""}>${esc(p.title)}</option>`).join("")}
+              </select>
+            </div>
+            <div class="tpl-tree">${right}</div>
+          </div>
+        </div>
+        <div class="muted small" style="display:none">${esc(pv?.path ?? "")}</div>`;
+    }
     case "server": {
       const opts = S.siteSettings?.server ?? { port: 1313, build_drafts: true, build_future: false, build_expired: false, disable_fast_render: false, bind_all: false, open_browser: false };
       const st = serverState(S.siteId);
-      return `<h3>Server</h3>
-        <div class="small">${isRunning(st) ? "Running at " + esc(urlOf(st)) : "Stopped"}</div>
-        <div class="form-row"><button class="btn" id="show-qr">LAN Preview QR…</button></div>
-        <div class="form-row"><label>Port</label><input id="srv-port" type="number" value="${opts.port}" /></div>
-        <label><input type="checkbox" data-srv="build_drafts" ${opts.build_drafts ? "checked" : ""}/> Include drafts (--buildDrafts)</label><br/>
-        <label><input type="checkbox" data-srv="build_future" ${opts.build_future ? "checked" : ""}/> Include future content (--buildFuture)</label><br/>
-        <label><input type="checkbox" data-srv="build_expired" ${opts.build_expired ? "checked" : ""}/> Include expired content (--buildExpired)</label><br/>
-        <label><input type="checkbox" data-srv="disable_fast_render" ${opts.disable_fast_render ? "checked" : ""}/> Disable fast render (--disableFastRender)</label><br/>
-        <label><input type="checkbox" data-srv="bind_all" ${opts.bind_all ? "checked" : ""}/> Preview on this network (--bind 0.0.0.0)</label><br/>
-        <div class="form-row"><button class="btn" id="save-server-opts">Save server options</button>
-        <button class="btn" id="restart-server">Restart</button>
-        <button class="btn" id="clear-hugo-cache">Clear Cache</button>
-        <button class="btn danger" id="clean-public">Clean public/</button></div>`;
-    }
-    case "config": {
-      if (!S.config) return `<div class="small">Loading config…</div>`;
-      const doc = S.config.doc;
-      if (doc.is_config_dir) return `<h3>Config</h3><div class="small">Settings live in the config/ folder. Open it in Finder to edit them.</div><button class="btn" id="reveal-site">Open in Finder</button>`;
-      const sections = S.config.sections as any[];
-      return `<h3>Config — ${esc(doc.relative_path)}</h3>
-        ${sections.map((sec) => `<div class="section-title">${esc(sec.name)}</div>${sec.fields.map((f: any) => `<div class="form-row"><label>${esc(f.key)}</label><input data-cfg="${esc(f.key)}" value="${esc(f.value)}" /></div>`).join("")}`).join("")}
-        <div class="section-title">Raw</div>
-        <textarea id="cfg-raw" style="width:100%;height:160px;font-family:monospace;font-size:12px">${esc(S.configPreview || S.configRawDraft)}</textarea>
-        ${S.configDiff ? `<div class="section-title">Changes</div>${diffHtml(S.configDiff)}` : ""}
-        <div class="form-row"><button class="btn primary" id="save-config">Save ⌘S</button><button class="btn" id="revert-config">Revert</button><button class="btn" id="reveal-site">Reveal in Finder</button></div>`;
+      const running = isRunning(st);
+      const flags: [string, string][] = [
+        ["build_drafts", "Include drafts"], ["build_future", "Include future content"], ["build_expired", "Include expired content"],
+        ["disable_fast_render", "Disable fast render"], ["bind_all", "Preview on LAN"], ["open_browser", "Open in browser when starting"],
+      ];
+      return `<div class="pane-head"><h2>Server</h2></div>
+        <div class="cfg-row"><label>Port</label><input id="srv-port" type="number" style="width:100px" value="${esc(String(opts.port ?? 1313))}" /></div>
+        <div class="overline">FLAGS</div>
+        <div class="flag-list">${flags.map(([k, label]) => `<label class="flag-inline"><span>${label}</span><input type="checkbox" class="switch" data-srv="${k}" ${opts[k] ? "checked" : ""} /></label>`).join("")}</div>
+        <div class="overline">MAINTENANCE</div>
+        <div class="maint-row">
+          <button class="btn" id="clear-hugo-cache">Clear cache</button>
+          <button class="btn danger" id="clean-public" ${running ? `disabled title="Stop the server first"` : ""}>Clean public/</button>
+          <button class="btn" id="show-qr" ${(opts.bind_all && running) ? "" : `disabled title="Preview on LAN"`}>LAN QR</button>
+        </div>`;
     }
     case "publishing": {
       const build = S.siteSettings?.build ?? {};
       const ss: any = S.sourceStatus ?? {};
       const stored = ss.settings ?? S.siteSettings?.source_push ?? { enabled: false, repo: "", branch: "", ssh_key_path: null };
       const sp: any = S.sourceDraft ?? stored;
-      const git = S.git ?? ss.git;
       const diag = S.sourceDiag;
-      return `<h3>Publishing</h3>
-        <div class="section-title">Source management</div>
-        <div class="small">Git: ${git?.found ? esc(String(git.version)) + " · " + esc(git.path) : `<span style="color:var(--red)">not detected — install Git (xcode-select --install)</span>`}</div>
-        <label style="display:block;margin-top:6px"><input type="checkbox" id="sp-enabled" ${sp.enabled ? "checked" : ""}/> Push source files to Git remote on publish</label>
-        <div class="form-row"><label>Repository</label><input id="sp-repo" placeholder="${esc(ss.resolved_repo || "origin, or owner/name")}" value="${esc(sp.repo ?? "")}" /></div>
-        <div class="form-row"><label>Branch</label><input id="sp-branch" placeholder="${esc(ss.resolved_branch || "main")}" value="${esc(sp.branch ?? "")}" /></div>
-        <div class="form-row"><label>SSH key file</label><input id="sp-key" placeholder="optional — e.g. ~/.ssh/id_ed25519" value="${esc(sp.ssh_key_path ?? "")}" /></div>
-        <details id="sp-cred" ${diag && !diag.ok ? "open" : ""}><summary class="small">Site-specific credential (optional) — token ${ss.token_saved ? "saved in " + esc(ss.token_location) : "not set"}${ss.passphrase_saved ? ", passphrase saved in " + esc(ss.passphrase_location) : ""}</summary>
-          <div class="form-row"><label>Token</label><input id="sp-token" type="password" autocomplete="off" placeholder="${ss.token_saved ? "saved — leave blank to keep" : "ghp_… / github_pat_… (optional)"}" /></div>
-          <div class="form-row"><label>Key passphrase</label><input id="sp-passphrase" type="password" autocomplete="off" placeholder="${ss.passphrase_saved ? "saved — leave blank to keep" : "optional"}" /></div>
-          <label class="small"><input type="checkbox" id="sp-keychain" /> Store these secrets in macOS Keychain instead of the site credential vault</label>
-        </details>
-        <button class="btn" id="sp-diagnose">Test Connection</button> <button class="btn primary" id="sp-save">Save Source Settings</button>
-        ${diag ? `<div class="finding" style="margin-top:6px"><div class="body"><span class="sev ${diag.ok ? "note" : "error"}">${diag.ok ? "ok" : "failed"}</span> ${esc(diag.message)}<div class="small">Tried: ${esc(diag.using)} · ${esc(diag.repo)} · ${esc(diag.branch)}${diag.ok ? "" : " — configure a token or SSH key above for this site if the system credential is not enough"}</div></div></div>` : ""}
-        <div class="small">Each publish commits source locally first; with the switch on it is pushed to this remote. Credentials try the site SSH key, then the site token, then whatever the system already has.</div>
-        <div class="section-title">Output destinations</div>
-        ${S.targets.map((t) => targetRowHtml(t)).join("") || `<div class="small">No publish destinations yet.</div>`}
-        <button class="btn" id="add-target">＋ Add Destination…</button>
-        <div class="hr"></div>
-        <div class="section-title">Build flags</div>
-        ${[["minify", "--minify"], ["gc", "--gc"], ["build_drafts", "--buildDrafts"], ["build_future", "--buildFuture"], ["build_expired", "--buildExpired"], ["clean_destination_dir", "--cleanDestinationDir"], ["enable_git_info", "--enableGitInfo"]].map(([k, label]) => `<label><input type="checkbox" data-build="${k}" ${build[k] ? "checked" : ""}/> ${label}</label><br/>`).join("")}
-        <div class="form-row"><label>Environment</label><input id="build-env" value="${esc(build.environment ?? "")}" placeholder="default" /></div>
-        <button class="btn" id="save-build-opts">Save build flags</button>`;
+      const summary = [build.minify ? "Minify" : "", build.gc ? "GC" : "", build.environment || (build.minify || build.gc ? "" : "Defaults")].filter(Boolean).join(" · ");
+      const buildFlags: [string, string][] = [["minify", "--minify"], ["gc", "--gc"], ["build_drafts", "--buildDrafts"], ["build_future", "--buildFuture"], ["build_expired", "--buildExpired"], ["clean_destination_dir", "--cleanDestinationDir"], ["enable_git_info", "--enableGitInfo"]];
+      const sourceLine = diag
+        ? (diag.ok ? `<div class="src-line ok">✓ Connected · ${esc(diag.using ?? "SSH key")}</div>` : `<div class="src-line err">✕ ${esc(diag.message)} <button class="btn soft small" id="sp-creds">Add credential</button></div>`)
+        : (ss.token_saved || ss.passphrase_saved ? `<div class="src-line ok">✓ Saved · ${esc(ss.token_location ?? ss.passphrase_location ?? "")}</div>` : "");
+      return `<div class="pane-head"><h2>Publishing</h2></div>
+        <div class="pub-stack">
+        <div class="card">
+          <div class="card-head"><div class="card-title">Source</div><span class="spacer"></span>
+            <label class="flag-inline"><span>Push on publish</span><input type="checkbox" class="switch" id="sp-enabled" ${sp.enabled ? "checked" : ""} /></label>
+          </div>
+          ${sp.enabled ? `<div class="src-grid">
+            <div class="cfg-row grow"><label>Repository</label><input id="sp-repo" class="mono" placeholder="${esc(ss.resolved_repo || "origin, or owner/name")}" value="${esc(sp.repo ?? "")}" /></div>
+            <div class="cfg-row"><label>Branch</label><input id="sp-branch" class="mono" placeholder="${esc(ss.resolved_branch || "main")}" value="${esc(sp.branch ?? "")}" /></div>
+            <button class="btn" id="sp-diagnose">Test</button>
+            <button class="btn ghost" id="sp-creds">Credentials…</button>
+          </div>${sourceLine}` : ""}
+        </div>
+        <div class="card">
+          <div class="card-head"><div class="card-title">Destinations</div><span class="spacer"></span><button class="btn soft" id="add-target">＋ Add destination</button></div>
+          <div class="dest-list">${S.targets.map((t) => targetRowHtml(t)).join("") || `<div class="muted small">—</div>`}</div>
+        </div>
+        <div class="card">
+          <div class="card-head"><div class="card-title">Build</div><span class="build-summary">${esc(summary)}</span><span class="spacer"></span><button class="btn ghost small" id="toggle-build">${S.buildOpen ? "Done" : "Edit"}</button></div>
+          ${S.buildOpen ? `<div class="build-body">
+            <div class="flag-list">${buildFlags.map(([k, label]) => `<label class="flag-inline"><span>${label}</span><input type="checkbox" class="switch" data-build="${k}" ${build[k] ? "checked" : ""} /></label>`).join("")}</div>
+            <div class="cfg-row"><label>Environment</label><input id="build-env" placeholder="default" value="${esc(build.environment ?? "")}" /></div>
+            <button class="btn soft small" id="save-build-opts">Save</button>
+          </div>` : ""}
+        </div>
+        </div>`;
     }
-    case "theme":
-      return `<h3>Themes</h3>
-        ${S.themes.map((t) => `<div class="small">${t.active ? "● " : "○ "}${esc(t.name)} ${t.exists_on_disk ? "" : "(missing on disk)"}</div>`).join("") || `<div class="small">No themes configured.</div>`}
-        <div class="form-row"><label>New theme</label><input id="new-theme-name" placeholder="my-theme" /></div>
-        <label><input type="checkbox" id="theme-placeholder"/> Include placeholder content</label><br/>
-        <label><input type="checkbox" id="theme-activate" checked/> Set as active theme</label><br/>
-        <button class="btn" id="create-theme">New Blank Theme</button>
-        <div class="hr"></div>
-        <div class="section-title">Template Preview (⇧⌘T)</div>
-        ${S.templateTree.map((t) => `<div class="small" style="cursor:pointer" data-template="${esc(t.path)}">${S.selectedTemplate === t.path ? "▸ " : "  "}${esc(t.path)} <span class="pill">${esc(t.source)}</span></div>`).join("")}`;
-    case "history":
-      return `<h3>History</h3><div class="small">Snapshots live in Application Support, never in your repository.</div>
-        <button class="btn small" id="refresh-history">Refresh</button>
-        ${S.history.map((op) => `<div class="finding"><div class="body"><div class="title">${esc(op.label)}</div><div class="small">${new Date(op.created_at).toLocaleString()} · ${op.changes.length} file(s)</div>
-          ${op.changes.map((c: any) => `<div class="small">${esc(c.path)} <button class="btn small" data-undo-file="${esc(op.id)}|${esc(c.path)}">Undo File</button></div>`).join("")}
-          </div><button class="btn small" data-restore-op="${esc(op.id)}">Restore</button></div>`).join("")}
-        ${!S.history.length ? `<div class="empty">No history yet.</div>` : ""}`;
-    case "general":
-      return `<h3>Overview</h3><div class="small">${esc(curSite()?.path ?? "")}</div>
-        <div class="stat-grid"><div class="stat"><b>${S.pages.length}</b>pages</div><div class="stat"><b>${S.pages.filter((p) => p.draft).length}</b>drafts</div><div class="stat"><b>${S.targets.length}</b>targets</div></div>
-        <button class="btn" id="reveal-site">Reveal in Finder</button>
-        <button class="btn" id="copy-site-path">Copy path</button>`;
+    case "history": {
+      const keep = S.siteSettings?.snapshot?.keep_per_file ?? 50;
+      const menu = S.historyMenu ? `<div class="menu list-menu right">${[25, 50, 100].map((n) => `<button data-keep="${n}" class="${keep === n ? "on" : ""}">${n}</button>`).join("")}</div>` : "";
+      const ops = S.history;
+      const openId = S.historyOpen ?? ops[0]?.id ?? "";
+      return `<div class="pane-head"><h2>History</h2><span class="spacer"></span>
+          <button class="btn ghost" id="history-open-folder">Open folder</button>
+          <span class="menu-wrap"><button class="btn" id="keep-menu">Keep ${keep} ▾</button>${menu}</span></div>
+        <div class="hist-list">${ops.map((op: any) => {
+          const open = op.id === openId;
+          const lines = open ? String(op.changes?.[0]?.diff ?? "").split("\n").slice(0, 6) : [];
+          return `<div class="hist-row ${open ? "open" : ""}">
+            <div class="hist-time">${esc(histTime(op.created_at))}</div>
+            <div class="hist-body">
+              <div class="hist-title">${esc(op.label)}</div>
+              <div class="hist-sub">${op.changes.length} ${op.changes.length === 1 ? "file" : "files"} · ${esc(op.changes[0]?.path ?? "")}${op.changes.length > 1 ? ` +${op.changes.length - 1}` : ""}</div>
+              ${open && lines.length ? `<div class="hist-diff">${lines.map((l: string) => `<div class="diff-line ${l.startsWith("+") ? "add" : l.startsWith("-") ? "del" : ""}">${esc(l)}</div>`).join("")}</div>` : ""}
+              ${op.changes.map((c: any) => `<div class="hist-file"><span class="hist-path">${esc(c.path)}</span><button class="btn ghost small" data-undo-file="${esc(op.id)}|${esc(c.path)}">Undo file</button></div>`).join("")}
+            </div>
+            <div class="hist-actions"><button class="btn" data-restore-op="${esc(op.id)}">Restore</button><button class="icon-btn" data-hist-toggle="${esc(op.id)}" title="Details">⋯</button></div>
+          </div>`;
+        }).join("") || `<div class="muted small">0</div>`}</div>`;
+    }
     default: return "";
   }
 }
@@ -999,24 +1121,34 @@ function diffHtml(diff: string): string {
 }
 
 function renderCheckView(): string {
-  if (!S.check) return `<div class="empty">Press “Run Check” to build the site into .hugokit/ and inspect it.</div><button class="btn primary" id="run-check">Run Check</button>`;
+  const head = `<div class="pane-head"><h2>Check</h2><span class="spacer"></span><button class="btn soft" id="run-check">Check again</button></div>`;
+  if (!S.check) return `${head}<div class="muted small">—</div>`;
   const r = S.check;
+  const st = r.stats ?? {};
+  const findings = (r.findings ?? []) as any[];
+  const errors = findings.filter((f) => String(f.severity).toLowerCase() === "error").length;
   const scoreClass = r.score == null ? "" : r.score >= 80 ? "green" : r.score >= 50 ? "orange" : "red";
-  return `<div style="display:flex;align-items:center;gap:14px"><div class="score ${scoreClass}">${r.score ?? "—"}</div>
-      <div><b>${r.built ? "Site checked" : "Build failed"}</b><div class="small">${esc(r.command ?? "")}</div></div>
-      <span style="flex:1"></span><button class="btn primary" id="run-check">Check Again</button></div>
-    <div class="stat-grid">
-      <div class="stat"><b>${r.stats.html_pages}</b>HTML pages</div>
-      <div class="stat"><b>${(r.stats.asset_bytes / 1024).toFixed(0)} KB</b>assets</div>
-      <div class="stat"><b>${(r.stats.build_seconds ?? 0).toFixed(2)}s</b>build time</div>
-      <div class="stat"><b>${esc(r.stats.hugo_version ?? "")}</b>Hugo</div>
+  const statusLine = r.built ? (findings.length ? `${findings.length} issue${findings.length === 1 ? "" : "s"} to fix` : "Ready to publish") : "Build failed";
+  const trend = (st.trend ?? []) as number[];
+  const max = Math.max(...trend, 0.001);
+  const bars = trend.map((v) => `<span class="trend-bar" style="height:${Math.max(3, Math.round((v / max) * 24))}px"></span>`).join("");
+  const meta = [`${Number(st.build_seconds ?? 0).toFixed(1)} s`, `${st.html_pages ?? 0} pages`, st.hugo_version ? `Hugo ${st.hugo_version}` : "", `${trend.length} builds`].filter(Boolean).join(" · ");
+  const rank: Record<string, number> = { error: 0, warning: 1, note: 2 };
+  const sorted = [...findings].sort((a, b) => (rank[String(a.severity).toLowerCase()] ?? 9) - (rank[String(b.severity).toLowerCase()] ?? 9));
+  const rows = sorted.map((f) => `<div class="finding">
+      <span class="sev ${esc(String(f.severity).toLowerCase())}">${esc(String(f.severity).toUpperCase())}</span>
+      <div class="body"><div class="title">${esc(f.title)}</div><div class="fd">${esc(f.detail)}</div>${f.file ? `<div class="loc">${esc(f.file)}${f.line ? ":" + esc(String(f.line)) : ""}</div>` : ""}</div>
+      ${f.fix ? `<button class="btn soft small" data-fix="${esc(f.fix)}" data-fix-file="${esc(f.file ?? "")}" data-fix-detail="${esc(f.detail ?? "")}">Fix</button>` : ""}
+      ${f.fix === "workflow-conflict" ? `<button class="btn soft small" data-fix="workflow-conflict-actions" data-fix-file="${esc(f.file ?? "")}" data-fix-detail="${esc(f.detail ?? "")}">Keep Actions…</button>` : ""}
+    </div>`).join("");
+  return `${head}
+    <div class="score-card">
+      <div class="score ${scoreClass}">${r.score ?? "—"}</div>
+      <div class="score-body"><div class="score-status">${esc(statusLine)}</div><div class="score-meta">${esc(meta)}</div></div>
+      <span class="spacer"></span>
+      <div class="trend">${bars}</div>
     </div>
-    <ul class="findings">${r.findings.map((f: any) => `<li class="finding">
-      <span class="sev ${f.severity}">${f.severity}</span>
-      <div class="body"><div class="title">${esc(f.title)}</div><div class="small">${esc(f.detail)}</div>${f.file ? `<div class="small">${esc(f.file)}</div>` : ""}</div>
-      ${f.fix ? `<button class="btn small" data-fix="${esc(f.fix)}" data-fix-file="${esc(f.file ?? "")}" data-fix-detail="${esc(f.detail ?? "")}">Fix…</button>` : ""}
-      ${f.fix === "workflow-conflict" ? `<button class="btn small" data-fix="workflow-conflict-actions" data-fix-file="${esc(f.file ?? "")}" data-fix-detail="${esc(f.detail ?? "")}">Keep Actions…</button>` : ""}
-    </li>`).join("")}</ul>`;
+    <div class="findings">${rows || `<div class="findings-empty">0 issues</div>`}</div>`;
 }
 
 function renderLogDrawerHtml(): string {
@@ -1115,6 +1247,7 @@ function renderModal(): string {
         <div class="form-row"><label>Username</label><input id="tgt-user" value="${esc(k.user ?? "")}" /></div>
         <div class="form-row" id="tgt-auth-row" style="${hide(proto !== "sftp")}"><label>Auth</label><select id="tgt-auth"><option value="password" ${authMode === "password" ? "selected" : ""}>Password</option><option value="key" ${authMode === "key" ? "selected" : ""}>SSH private key</option></select></div>
         <div class="form-row" id="tgt-pw-row" style="${hide(proto === "sftp" && authMode === "key")}"><label>Password</label><input id="tgt-pass" type="password" autocomplete="off" placeholder="${editing ? "leave blank to keep saved password" : ""}" /></div>
+        ${editing && S.targetCredStatus ? `<div class="small muted cred-status">${S.targetCredStatus.password_saved ? `✓ Password · ${esc(String(S.targetCredStatus.password_location ?? "vault").replace(/^keychain$/i, "Keychain"))}` : "Password not saved"}${S.targetCredStatus.passphrase_saved ? ` · ✓ Passphrase · ${esc(String(S.targetCredStatus.passphrase_location ?? "vault").replace(/^keychain$/i, "Keychain"))}` : ""}</div>` : ""}
         <div id="tgt-key-rows" style="${hide(!(authMode === "key" && proto === "sftp"))}">
           <div class="form-row"><label>SSH key file</label><input id="tgt-key" placeholder="~/.ssh/id_ed25519" value="${esc(k.ssh_key_path ?? "")}" /></div>
           <div class="form-row"><label>Key passphrase</label><input id="tgt-keypass" type="password" autocomplete="off" placeholder="${editing ? "leave blank to keep saved passphrase" : "optional"}" /></div>
@@ -1282,6 +1415,24 @@ function renderModal(): string {
       <iframe style="flex:1;border:1px solid var(--border);margin-top:8px" src="${info?.running ? esc(pageUrl) : "about:blank"}"></iframe>
       <div><button class="btn" data-close-modal="1">Close</button></div></div></div>`;
   }
+  if (m.kind === "source-creds") {
+    const d: any = S.sourceDraft ?? {};
+    const ss: any = S.sourceStatus ?? {};
+    return `<div class="modal-backdrop" data-close-modal="1"><div class="modal sheet" style="width:min(520px,94vw)"><h3>Credentials</h3>
+      ${ss.token_saved ? `<div class="small muted">Saved in ${esc(ss.token_location ?? "vault")}</div>` : ""}
+      <div class="form-row"><label>Token</label><input id="sp-token" type="password" autocomplete="off" placeholder="${ss.token_saved ? "saved — leave blank to keep" : "ghp_… / github_pat_…"}" /></div>
+      <div class="form-row"><label>SSH key file</label><input id="sp-key" placeholder="~/.ssh/id_ed25519" value="${esc(d.ssh_key_path ?? "")}" /></div>
+      <div class="form-row"><label>Key passphrase</label><input id="sp-passphrase" type="password" autocomplete="off" placeholder="${ss.passphrase_saved ? "saved — leave blank to keep" : "optional"}" /></div>
+      <label class="flag-inline"><span>Store in Keychain</span><input type="checkbox" class="switch" id="sp-keychain" ${d.use_keychain ? "checked" : ""} /></label>
+      <div class="sheet-actions"><button class="btn ghost" data-close-modal="1">Cancel</button><button class="btn primary" id="sp-creds-save">Save</button></div>
+    </div></div>`;
+  }
+  if (m.kind === "config-diff") {
+    return `<div class="modal-backdrop" data-close-modal="1"><div class="modal sheet" style="width:min(640px,94vw)"><h3>Review changes</h3>
+      ${S.configDiff ? diffHtml(S.configDiff) : `<div class="muted small">—</div>`}
+      <div class="sheet-actions"><button class="btn ghost" data-close-modal="1">Cancel</button><button class="btn primary" id="apply-config">Save</button></div>
+    </div></div>`;
+  }
   if (m.kind === "versions") {
     return `<div class="modal-backdrop" data-close-modal="1"><div class="modal"><h3>Versions</h3>
       ${(m.data ?? []).map((op: any) => `<div class="finding"><div class="body"><b>${esc(op.label)}</b><div class="small">${new Date(op.created_at).toLocaleString()}</div></div>
@@ -1371,42 +1522,87 @@ function bind() {
     S.siteSettings = await call("get_site_settings", { siteId: S.siteId });
     toast("Server options saved");
   });
+  on("[data-srv]", "change", async (e) => {
+    const el = e.currentTarget as HTMLInputElement;
+    await saveServerOptions({ [el.dataset.srv!]: el.checked });
+    toast("Saved");
+  });
+  on("#srv-port", "change", async (e) => {
+    const port = Number((e.currentTarget as HTMLInputElement).value) || 1313;
+    await saveServerOptions({ port });
+    toast("Saved");
+  });
+  on("#history-open-folder", "click", () => call("reveal_in_finder", { siteId: S.siteId, path: ".hugokit/snapshots" }));
+  on("#keep-menu", "click", () => { S.historyMenu = !S.historyMenu; render(); });
+  on("[data-keep]", "click", (e) => { void saveSnapshotKeep(Number((e.currentTarget as HTMLElement).dataset.keep)); });
+  on("[data-hist-toggle]", "click", (e) => { const id = (e.currentTarget as HTMLElement).dataset.histToggle!; const cur = S.historyOpen ?? S.history[0]?.id ?? ""; S.historyOpen = cur === id ? "__none__" : id; render(); });
   on("#clear-hugo-cache", "click", async () => { await call("clear_hugo_cache"); toast("Hugo module cache cleared"); });
   on("#clean-public", "click", async () => { if (!isRunning(serverState(S.siteId))) { await call("clean_public", { siteId: S.siteId }); toast("public/ cleaned"); } else toast("Stop the server before cleaning public/"); });
   on("[data-cfg]", "change", async (e) => {
     const key = (e.currentTarget as HTMLElement).dataset.cfg!;
     const val = (e.currentTarget as HTMLInputElement).value;
-    await previewConfig({ [key]: val });
+    S.configEdits[key] = val;
+    const updates: Record<string, string> = {};
+    const orig = new Map<string, string>((S.config?.sections ?? []).flatMap((sec: any) => (sec.fields ?? []).map((f: any) => [f.key, String(f.value ?? "")] as [string, string])));
+    for (const [k, v] of Object.entries(S.configEdits)) if ((orig.get(k) ?? "") !== v) updates[k] = v;
+    if (!Object.keys(updates).length) { S.configDiff = ""; S.configPreview = ""; render(); return; }
+    await previewConfig(updates);
   });
+  on("[data-config-view]", "click", (e) => { S.configView = (e.currentTarget as HTMLElement).dataset.configView as any; render(); });
+  on("#apply-config", "click", () => { void saveConfig(true); });
   on("#cfg-raw", "input", (e) => { S.configRawDraft = (e.target as HTMLTextAreaElement).value; S.configPreview = S.configRawDraft; });
-  on("#save-config", "click", saveConfig);
-  on("#revert-config", "click", async () => { await loadConfig(); render(); });
+  on("#save-config", "click", () => { void saveConfig(); });
+  on("#revert-config", "click", async () => { S.configEdits = {}; await loadConfig(); render(); });
   on("#reveal-site", "click", () => call("reveal_in_finder", { siteId: S.siteId }));
   on("#copy-site-path", "click", () => { navigator.clipboard?.writeText(curSite()?.path ?? ""); toast("Copied"); });
   on("#add-target", "click", () => { S.editingTargetId = null; openModal("target"); });
   on("#sp-save", "click", saveSourcePush);
+  on("#sp-enabled", "change", () => { void saveSourcePush(); });
+  on("#sp-repo", "change", () => { void saveSourcePush(); });
+  on("#sp-branch", "change", () => { void saveSourcePush(); });
+  on("#sp-creds", "click", () => openSourceCreds());
+  on("#sp-creds-save", "click", () => { S.modal = null; void saveSourcePush(); });
+  on("#turn-on-source", "click", () => { void turnOnSourcePush(); });
+  on("#toggle-build", "click", () => { S.buildOpen = !S.buildOpen; render(); });
+  on("[data-target-menu]", "click", (e) => { const id = (e.currentTarget as HTMLElement).dataset.targetMenu!; S.targetMenuId = S.targetMenuId === id ? null : id; render(); });
   on("#sp-diagnose", "click", diagnoseSourcePush);
   on("#settings-retry-git", "click", async () => { await refreshGit(); render(); });
-  on("[data-edit-target]", "click", (e) => { S.editingTargetId = (e.currentTarget as HTMLElement).dataset.editTarget!; openModal("target"); });
-  on("[data-toggle-pause]", "click", async (e) => { await toggleTargetPaused((e.currentTarget as HTMLElement).dataset.togglePause!); });
+  on("[data-edit-target]", "click", async (e) => {
+    const id = (e.currentTarget as HTMLElement).dataset.editTarget!;
+    S.targetMenuId = null; S.editingTargetId = id;
+    const t = S.targets.find((x) => x.id === id);
+    S.targetCredStatus = t && (t.kind as any)?.kind === "Host"
+      ? await call("credential_status", { siteId: S.siteId, targetId: id }).catch(() => null)
+      : null;
+    openModal("target");
+  });
+  on("[data-toggle-pause]", "click", async (e) => { S.targetMenuId = null; await toggleTargetPaused((e.currentTarget as HTMLElement).dataset.togglePause!); });
   on("#add-site-path", "input", (e) => {
     const v = (e.target as HTMLInputElement).value;
     if (S.addSiteTimer) clearTimeout(S.addSiteTimer);
     S.addSiteTimer = setTimeout(() => { void diagnoseAddSiteDir(v); }, 500);
   });
   on("[data-publish-target]", "click", async (e) => { const id = (e.currentTarget as HTMLElement).dataset.publishTarget!; await startPublish([id]); });
-  on("[data-prepare-target]", "click", async (e) => { await doPrepareTarget((e.currentTarget as HTMLElement).dataset.prepareTarget!); });
-  on("[data-remove-target]", "click", async (e) => { await call("remove_target", { siteId: S.siteId, targetId: (e.currentTarget as HTMLElement).dataset.removeTarget }); S.targets = await call("get_publish_targets", { siteId: S.siteId }); render(); });
+  on("[data-prepare-target]", "click", async (e) => { S.targetMenuId = null; await doPrepareTarget((e.currentTarget as HTMLElement).dataset.prepareTarget!); });
+  on("[data-remove-target]", "click", async (e) => { S.targetMenuId = null; await call("remove_target", { siteId: S.siteId, targetId: (e.currentTarget as HTMLElement).dataset.removeTarget }); S.targets = await call("get_publish_targets", { siteId: S.siteId }); render(); });
   on("#save-build-opts", "click", async () => {
     const b: any = { ...(S.siteSettings?.build ?? {}) };
     document.querySelectorAll("[data-build]").forEach((el) => { b[(el as HTMLElement).dataset.build!] = (el as HTMLInputElement).checked; });
     b.environment = ($("#build-env") as HTMLInputElement).value.trim() || null;
     await call("set_build_options", { siteId: S.siteId, options: b });
     S.siteSettings = await call("get_site_settings", { siteId: S.siteId });
+    S.buildOpen = false;
     toast("Build flags saved");
+    render();
   });
-  on("#create-theme", "click", async () => { await call("new_theme_cmd", { siteId: S.siteId, name: ($("#new-theme-name") as HTMLInputElement).value, includePlaceholder: ($("#theme-placeholder") as HTMLInputElement).checked, setActive: ($("#theme-activate") as HTMLInputElement).checked }); await loadThemes(); render(); });
-  on("[data-template]", "click", (e) => { S.selectedTemplate = (e.currentTarget as HTMLElement).dataset.template!; showTemplatePreview(); });
+  on("#toggle-new-theme", "click", () => { S.newThemeOpen = !S.newThemeOpen; render(); });
+  on("#create-theme", "click", async () => { await call("new_theme_cmd", { siteId: S.siteId, name: ($("#new-theme-name") as HTMLInputElement).value, includePlaceholder: ($("#theme-placeholder") as HTMLInputElement).checked, setActive: ($("#theme-activate") as HTMLInputElement).checked }); S.newThemeOpen = false; await loadThemes(); render(); });
+  on("#preview-with", "change", async (e) => {
+    S.previewWithPage = (e.currentTarget as HTMLSelectElement).value;
+    if (S.templatePreview && S.selectedTemplate) await showTemplatePreview(); else render();
+  });
+  on("#close-template-preview", "click", () => { S.templatePreview = null; render(); });
+  on("[data-template]", "click", (e) => { S.selectedTemplate = (e.currentTarget as HTMLElement).dataset.template!; void showTemplatePreview(); });
   on("#refresh-history", "click", async () => { await loadHistory(); render(); });
   on("[data-undo-file]", "click", async (e) => { const [op, path] = (e.currentTarget as HTMLElement).dataset.undoFile!.split("|"); await call("undo_file", { siteId: S.siteId, opId: op, path }); await loadHistory(); render(); });
   on("[data-restore-op]", "click", async (e) => { if (confirm("Restore all files in this change?")) { await call("restore_operation", { siteId: S.siteId, opId: (e.currentTarget as HTMLElement).dataset.restoreOp }); await loadHistory(); render(); } });
@@ -1850,14 +2046,28 @@ function targetKindSummary(t: any): string {
 
 function targetRowHtml(t: any): string {
   const k: any = t.kind ?? {};
-  return `<div class="finding"><div class="body"><div class="title">${esc(t.name || t.id)} ${t.paused ? `<span class="pill">paused</span>` : ""}</div>
-    <div class="small">${esc(targetKindSummary(t))}</div>
-    ${t.last_status ? `<div class="small">${esc(t.last_status)}${t.last_published_at ? " · " + new Date(t.last_published_at).toLocaleString() : ""}</div>` : ""}</div>
-    ${k.kind === "GitHubPages" ? `<button class="btn small" data-prepare-target="${esc(t.id)}">Set Up Pages</button>` : ""}
-    <button class="btn small primary" data-publish-target="${esc(t.id)}">Publish</button>
-    <button class="btn small" data-edit-target="${esc(t.id)}">Edit</button>
-    <button class="btn small" data-toggle-pause="${esc(t.id)}">${t.paused ? "Resume" : "Pause"}</button>
-    <button class="btn small" data-remove-target="${esc(t.id)}">Remove</button></div>`;
+  const pill = k.kind === "Host" ? String(k.protocol ?? "ftp").toUpperCase()
+    : k.kind === "LocalDirectory" ? "LOCAL FOLDER"
+    : k.kind === "GitHubPages" ? "GITHUB PAGES"
+    : k.kind === "ExternalBuild" ? "EXTERNAL BUILD" : String(k.kind ?? "");
+  const summary = targetKindSummary(t).replace(/^[^·]*·\s*/, "");
+  const status = t.paused ? `<span class="pill amber">Paused</span>`
+    : t.last_published_at ? `<span class="muted">${t.last_status === "failed" ? "Failed" : "Published"} ${esc(relTime(t.last_published_at))}</span>`
+    : `<span class="muted">${t.last_status === "failed" ? "Failed" : "Ready"}</span>`;
+  const needsSource = k.kind === "ExternalBuild" && !(S.sourceStatus?.settings?.enabled);
+  const menu = S.targetMenuId === t.id ? `<div class="menu row-menu">
+      <button data-edit-target="${esc(t.id)}">Edit</button>
+      <button data-toggle-pause="${esc(t.id)}">${t.paused ? "Resume" : "Pause"}</button>
+      ${k.kind === "GitHubPages" ? `<button data-prepare-target="${esc(t.id)}">Set up Pages</button>` : ""}
+      <div class="menu-sep"></div>
+      <button data-remove-target="${esc(t.id)}" class="danger-link">Remove</button>
+    </div>` : "";
+  return `<div class="dest-row">
+    <span class="kind-pill">${esc(pill)}</span>
+    <div class="dest-body"><div class="dest-name">${esc(t.name || t.id)}</div><div class="dest-sub">${esc(summary)}</div></div>
+    <div class="dest-status">${needsSource ? `<span class="warn-text">Requires source push</span> <button class="btn soft small" id="turn-on-source">Turn on</button>` : status}</div>
+    <span class="menu-wrap"><button class="icon-btn" data-target-menu="${esc(t.id)}" title="Destination actions">⋯</button>${menu}</span>
+  </div>`;
 }
 
 function targetFromModal(): any | null {
@@ -1950,8 +2160,10 @@ async function loadSectionData() {
 
 async function showTemplatePreview() {
   if (!S.siteId || !S.selectedTemplate) return;
-  const info = await call("template_preview_info", { siteId: S.siteId, layout: S.selectedTemplate, pagePath: S.selected?.path ?? null });
-  openModal("template", { layout: S.selectedTemplate, info });
+  const pagePath = S.previewWithPage || S.selected?.path || null;
+  const info = await call("template_preview_info", { siteId: S.siteId, layout: S.selectedTemplate, pagePath });
+  S.templatePreview = { layout: S.selectedTemplate, info };
+  render();
 }
 
 // patch template modal render
@@ -2000,7 +2212,7 @@ function onKey(e: KeyboardEvent) {
     else ($("#page-search") as HTMLInputElement)?.focus();
   }
   else if (meta && e.key === "\\") { e.preventDefault(); ($("#rail-toggle") as HTMLElement | null)?.click(); }
-  else if (e.key === "Escape" && (S.addMenu || S.pubMenu || S.listMenu || S.albumMenu)) { S.addMenu = false; S.pubMenu = false; S.listMenu = null; S.albumMenu = false; render(); }
+  else if (e.key === "Escape" && (S.addMenu || S.pubMenu || S.listMenu || S.albumMenu || S.targetMenuId || S.historyMenu)) { S.addMenu = false; S.pubMenu = false; S.listMenu = null; S.albumMenu = false; S.targetMenuId = null; S.historyMenu = false; render(); }
   else if (e.key === "Escape" && S.modal) closeModal();
 }
 
