@@ -98,6 +98,7 @@ Hugo 站点的日常被一条链串起来，界面按这条链组织，而不是
 
 ## 3. 设计原则
 
+0. **写作与发布优先**：这个应用不是常驻工具，绝大多数时间是「选定站点 → 写内容 / 发内容」。站点轨是低频导航，可折叠（⌘\，默认展开，折叠后为 0 宽，写作区拿回全部宽度）；折叠状态记全局设置，不占站点设置。
 1. **一个功能只有一个家（GUI 内）**：任一件事只能从一个 GUI 入口发起；其他位置最多只读地显示它的结果（状态、计数、摘要）。快捷键、菜单栏图标、URL scheme 登记在 §2.3，只转调同一动作，不算第二个家。
 2. **三层骨架**：全局（站点轨）→ 工作区（Content · Media · Site）→ 详情（编辑器 / 设置页 / 面板）。导航只有这一条路径。
 3. **状态就近、操作就地**：运行状态在顶栏服务控件；检查结果在顶栏芯片；发布结果在发布面板。不再把同一状态抄到多个页面。
@@ -107,7 +108,7 @@ Hugo 站点的日常被一条链串起来，界面按这条链组织，而不是
 ## 4. 导航模型
 
 ```
-站点轨 (224)
+站点轨 (224，可折叠 224 ⇄ 0，⌘\)
 ├─ 搜索站点 · 站点列表（圆点=运行状态，仅指示）
 ├─ ＋ Add site ▾  →  Existing folder / New site / From Git / Watch folder…
 └─ Settings ⌘,   ·   Reference
@@ -130,7 +131,7 @@ Site   ：子导航 (220) | 详情
 | 页 | 名称 | 对应界面 | 关键内容 |
 | --- | --- | --- | --- |
 | 01 | Design System | — | 色板、字阶、间距、按钮/输入/开关/分段/胶囊/行/面板 |
-| 02 | Shell — Content | `render()` 外壳 + Content | 站点轨含运行点、顶栏三工作区、Pages 列表、Write 编辑器、状态栏 |
+| 02 | Shell — Content | `render()` 外壳 + Content | 站点轨含运行点、**折叠控件 `‹`（折叠后顶栏左 `›`）**、顶栏三工作区、Pages 列表、Write 编辑器、状态栏；折叠态几何见 UI-SPEC §02 |
 | 03 | Editor — Inspector | `renderInspector` | front matter 字段、Resources、Linked from/Outline/Versions（点击在按钮行下方展开结果区 `#inspector-extra`，不跳页）、页面动作列表 |
 | 04 | Editor — Split preview | `renderMainColumn` split | 编辑器 + 真实服务器预览并排，预览页头只留地址 |
 | 05 | Media | Media 工作区 | 网格、专辑筛选（`Images`/`Video`/`Documents` 与 01 同大小写）、选中态、右侧详情（信息 + 动作）；`＋ Add files` 走 `add_media_cmd`，`Search media` 是前端本地过滤 |
@@ -144,7 +145,7 @@ Site   ：子导航 (220) | 详情
 | 13 | Publish — Result | `publish` 模态 done 阶段 | 成功步骤时间线（`Committed 3 files`，后端不返回 hash；`workflow completed`，不报 run 号）；右侧失败变体（原因 + Try again） |
 | 14 | Add site | `add-site` / `new-site` / Git 导入 | 三段切换、Save directory、后台配置检测两种状态（就绪 / 需处理 + 建议配置）；原型画的是 Existing folder 两态，**New site 保留 `Config format` + 5 个 starter 选项 + `Initialise Git`，From Git 保留 `Repository URL` + 父目录（`Into folder`）**，控件形态沿用现状（UI-SPEC §14） |
 | 15 | Settings | `settings` 模态 | 左侧分类（General / Notifications / GitHub / Environment / Updates）+ 右侧表单；General 含 `Appearance` 四选一，Notifications **四个**开关，GitHub 含 `Client ID` 输入；原型只画 General，其余四类以 UI-SPEC §15 为准 |
-| 16 | Navigation map | — | 导航树 + 「入口收敛」清单（给开发对照） |
+| 16 | Navigation map | — | 导航树（含 `Rail toggle ⌘\` 一行）+ 「入口收敛」清单（给开发对照） |
 
 ## 6. 不在本轮原型内（开发时按现状保留）
 

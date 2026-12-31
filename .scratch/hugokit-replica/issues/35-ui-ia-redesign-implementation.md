@@ -23,6 +23,7 @@ Feature: UI（F02/F04/F05/F06/F07/F08/F09/F10/F12 的界面层）
 - 顶栏服务控件：停止 `▶ Start`；运行 `● localhost:1313 ↗`（点地址开浏览器）+ `↻` 重启 + `■` 停止。检查芯片读 `S.check`（未跑过显示 `Check`，跑过显示 `✓ Ready` / `! N issues` / `✕ N errors`），点击进 Site › Check 并触发检查。
 - `Publish ▾` 菜单：`All destinations (N)`、各未暂停目的地、`Manage destinations…`。**删除**工具栏 `Log / Check / Templates / Reference / Publish to X` 旧按钮及其绑定（结果 Sheet 里的 `Try again (n)` 是唯一保留的第二执行动作；⌘P/⌥⌘P/⇧⌘Y 转调同一函数）。
 - 删除 Site › General；`S.tab === "site"` 时内容区改为左侧子导航（220）分区（Config · Appearance · Server · Check · Publishing · History）+ 详情。
+- **站点轨可折叠**（用户 2026-12-31 追加，IA 原则 0）：默认展开；`⌘\` 或点轨头 `‹` 收起为 0 宽，顶栏左留 84px 交通灯避让 + `›` 24×24 展开；工作区标签左移 152，内容区左移 224（页面列仍 324 宽，编辑器拿回 168）；状态存全局 `settings.json` 的 `rail_collapsed`，不进站点 `site.json`。折叠态没有单独原型页，几何以 UI-SPEC §02「站点轨折叠态」为准；如需视觉评审先补原型 17。验收：真实窗口折叠前后截图（含 02 展开态）与编辑器宽度变化。
 
 验收：截图对照原型 02/16；真实窗口心跳 `boot-ok`；无控制台报错；`verify.sh` 原 1c2/3g/3h/3i/3j 守卫继续绿。
 
