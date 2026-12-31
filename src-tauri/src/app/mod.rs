@@ -12,6 +12,7 @@ pub mod urlscheme;
 use std::sync::Arc;
 
 use state::AppState;
+use tauri::Manager;
 
 pub fn run() {
     platform::install_panic_hook();
@@ -28,6 +29,29 @@ pub fn run() {
         .manage(app_state)
         .setup(|app| {
             platform::setup_tray(app)?;
+            // Opt-in QA automation bridge: HUGOKIT_QA_AUTOMATION=1 enables driving the real UI
+            // through a file-dropped JS snippet when OS-level input is unavailable (e.g. locked screen).
+            if std::env::var("HUGOKIT_QA_AUTOMATION").is_ok() {
+                let dir = std::env::var_os("HUGOKIT_QA_DIR")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|| std::env::temp_dir().join("hugokit-qa"));
+                let _ = std::fs::create_dir_all(&dir);
+                let handle = app.handle().clone();
+                std::thread::spawn(move || loop {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    let req = dir.join("cmd.js");
+                    let Ok(code) = std::fs::read_to_string(&req) else { continue };
+                    let _ = std::fs::remove_file(&req);
+                    let h = handle.clone();
+                    let runner = handle.clone();
+                    let _ = runner.run_on_main_thread(move || {
+                        if let Some(w) = h.get_webview_window("main") {
+                            let _ = w.eval(&code);
+                        }
+                    });
+                    let _ = std::fs::write(dir.join("ack"), chrono::Utc::now().to_rfc3339());
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
