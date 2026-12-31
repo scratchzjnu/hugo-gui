@@ -344,6 +344,8 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .appearance-grid > .card:first-child { width: 300px; flex: none; display: flex; flex-direction: column; gap: 10px; }
 .card.wide { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .card-head { display: flex; align-items: center; gap: 8px; }
+/* Native selects size to their longest option; cap it so card heads never push the grid sideways. */
+.card-head select { max-width: 190px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .card-title { font-size: 13px; font-weight: 600; }
 .theme-row { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .theme-dot { width: 8px; height: 8px; border-radius: 50%; background: transparent; flex: none; }
