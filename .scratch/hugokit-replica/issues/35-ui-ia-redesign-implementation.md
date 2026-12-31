@@ -114,7 +114,8 @@ Feature: UI（F02/F04/F05/F06/F07/F08/F09/F10/F12 的界面层）
 - 2026-12-31 第 8 步（零调用命令裁决）：见下方 Comments 的 19 行裁决表；当前 114 个注册命令里 UI 零调用 14 个（原 19 个中 `set_snapshot_settings`/`add_media_cmd`/`move_media`/`credential_status`/`copy_diagnostics_cmd` 5 个已接入口）。
 - 偏差与实现说明见 Comments。
 - 2026-12-31 自动化验收：`./scripts/verify.sh` **ALL GREEN**（clippy、lib 155 passed + 6 ignored、前端 21 passed（新增 copy-guard 2 测）、守卫 1c2/3b–3l 全绿、release 打包、桌面冒烟 `boot-ok sites=1 pages=1 targets=0 dom=3199`）。新构建已装回 `/Applications/HugoKit RS.app` 并启动，真实站点心跳 `boot-ok sites=1 pages=65 targets=1 dom=30521`，无启动失败。
-- 剩余：真实窗口逐页交互验收与截图 21–31（`docs/acceptance/screenshots/` 尚未落图）——当前 macOS 会话处于锁屏（`loginwindow` 前台），computer-use 取到的窗口帧为黑帧、AX 树被锁屏菜单栏占满，`screencapture` 无屏幕录制授权。解锁后按 issue 35 验收清单补齐截图并更新 REPORT §7 清单。
+- 真实窗口截图：**`21-content-workspace.jpg` 已落图**（`caffeinate -u` 唤醒显示后由 computer-use 抓到的真实窗口帧，1280×848：224 站点轨、顶栏 Content·Media·Site + `▶ Start`/Check 芯片/`Publish ▾`、`⌕ Search pages`+`＋ New`、`All sections ▾`/`All statuses ▾`/`Date ↓`、`NEWS · 31` 分组、56 高页面行 + 选中 accent-soft 左条、编辑列标题/路径/Segmented `Write|Split|Preview`/`Find`/`Inspector`/`Save ⌘S`、`7 words · 1 min read` 页脚与状态栏 `⎇ master`）。
+- 剩余（阻塞）：22–31 张逐页交互截图。当前 macOS 会话锁屏（`loginwindow` 为首位前台窗口）：窗口能渲染也能按 window id 抓帧，但任何输入派发都会把 computer-use helper 卡死（`app.click([x,y])` 30s 超时并连带后续 `permStatus` 超时；`pressKey` 被拒「键盘焦点不在目标窗口」；`allow_foreground` 需要 screen_id 前台路线，锁屏下输入会落到登录界面）；`screencapture` 无屏幕录制授权。已尝试并验证的恢复手段：kill helper 进程 + 清 `$TMPDIR/workbuddy-computer-use-*.{sock,hy-recovery.json,hycu}` 后手动以 `--service --socket …` 重启可恢复只读抓帧。**解锁屏幕后**按上文清单逐页补拍 22–31 即可，代码无需再改。
 
 ## Comments
 
