@@ -55,6 +55,8 @@ const S = {
   selectedTemplate: null as string | null,
   targets: [] as Target[],
   settings: null as any,
+  settingsCat: "general" as string,
+  addSiteTab: "existing" as "existing" | "new" | "git",
   hugo: null as any,
   github: null as any,
   githubAuth: null as any,
@@ -241,33 +243,25 @@ async function signOutGithub() {
 function githubSectionHtml(s: any): string {
   const g = S.github;
   const auth = S.githubAuth;
-  let status: string;
-  if (g?.signed_in) {
-    status = `Signed in${g.login ? ` as <b>${esc(g.login)}</b>${g.name ? ` (${esc(g.name)})` : ""}` : ""}${g.account_error ? ` · profile lookup failed: ${esc(g.account_error)}` : ""}.`;
-  } else if (g) {
-    status = "Not signed in. GitHub only issues device codes to registered OAuth Apps: create one at github.com/settings/applications (enable Device Flow) and paste its Client ID below.";
-    if (g.ssh) {
-      const shortKey = String(g.ssh.key_path ?? "").replace(/^\/Users\/[^/]+/, "~");
-      status = `No token yet, but the SSH key <code>${esc(shortKey)}</code> on this Mac is registered to GitHub account <b>${esc(g.ssh.login)}</b>: publishing pushes over SSH without any token. Workflow status and setting Pages up still need a sign-in below.`;
-    }
-  } else {
-    status = "Checking GitHub sign-in…";
-  }
   if (auth) {
-    return `<div class="small">${status}</div>
-      <div class="small">Open <b>${esc(auth.verification_uri)}</b> and enter code <b style="font-size:15px;letter-spacing:1px">${esc(auth.user_code)}</b>. Waiting for approval…</div>
+    return `<div class="small">Open <b>${esc(auth.verification_uri)}</b> · code <b style="font-size:15px;letter-spacing:1px">${esc(auth.user_code)}</b></div>
       <button class="btn" id="github-open">Open GitHub</button> <button class="btn" id="github-copy">Copy Code</button> <button class="btn" id="github-signout">Cancel</button>`;
   }
-  const pat = g?.signed_in ? "" : `
-    <details id="gh-pat">
-      <summary class="small">Or sign in with a personal access token (no OAuth App needed)</summary>
-      <div class="small">Create a token at github.com/settings/tokens with <b>repo</b> and <b>workflow</b> (classic), or Contents + Workflows + Pages read and write (fine-grained). It is checked with GitHub before being stored in the Keychain.</div>
+  if (g?.signed_in) {
+    return `<div class="small">Signed in as <b>${esc(g.login ?? "")}</b>${g.name ? ` (${esc(g.name)})` : ""}${g.account_error ? ` · ${esc(g.account_error)}` : ""}</div>
+      <button class="btn" id="github-signout">Sign Out</button>`;
+  }
+  const ssh = g?.ssh
+    ? `<div class="small muted">SSH · ${esc(String(g.ssh.key_path ?? "").replace(/^\/Users\/[^/]+/, "~"))} · ${esc(g.ssh.login ?? "")}</div>`
+    : "";
+  return `${ssh}
+    <div class="form-row"><label>Client ID</label><input id="set-gh-client" value="${esc(s.github_client_id ?? "")}" placeholder="Ov23li…" /></div>
+    <div class="small muted">Token scopes: repo, workflow</div>
+    <button class="btn primary" id="github-signin">Sign in to GitHub…</button>
+    <details id="gh-pat"><summary class="small muted">Use a token</summary>
       <div class="form-row"><label>Token</label><input id="set-gh-token" type="password" placeholder="ghp_… / github_pat_…" autocomplete="off" /></div>
       <button class="btn" id="github-token-signin">Sign in with Token</button>
     </details>`;
-  return `<div class="small">${status}</div>
-    <div class="form-row"><label>OAuth App Client ID</label><input id="set-gh-client" value="${esc(s.github_client_id ?? "")}" placeholder="Ov23li…" /></div>
-    <button class="btn" id="github-signin">Sign in to GitHub…</button>${g?.signed_in ? ` <button class="btn" id="github-signout">Sign Out</button>` : ""}${pat}`;
 }
 async function refreshSites() {
   const res = await call("list_sites");
@@ -568,10 +562,22 @@ async function diagnoseSourcePush() {
 function siteDiagHtml(d: any): string {
   if (!d) return "";
   const findings = d.findings ?? [];
-  const rows = findings.map((f: any) => `<div class="finding"><div class="body"><span class="sev ${f.level === "error" ? "error" : f.level === "warning" ? "warning" : "note"}">${esc(f.level)}</span> ${esc(f.message)}
-    ${f.suggestion ? `<div class="small">${esc(f.suggestion)}</div>` : ""}
-    ${f.suggested_config ? `<pre class="diff">${esc(f.suggested_config)}</pre>` : ""}</div></div>`).join("");
-  return `<div class="section-title">Configuration check ${d.ok ? "· ready" : "· needs attention"}</div>${rows || `<div class="small">No findings.</div>`}`;
+  const s = d.summary ?? {};
+  const ready: string[] = [];
+  if (s.config) ready.push(`<div class="diag-row">✓ <span>Hugo config</span><b>${esc(s.config)}</b></div>`);
+  if (s.base_url) ready.push(`<div class="diag-row">✓ <span>baseURL</span><b>${esc(s.base_url)}</b></div>`);
+  if (s.theme) ready.push(`<div class="diag-row">✓ <span>Theme</span><b>${esc(s.theme)}</b></div>`);
+  if (s.hugo) ready.push(`<div class="diag-row">✓ <span>Hugo</span><b>${esc(s.hugo)}</b></div>`);
+  if (s.git) ready.push(`<div class="diag-row">✓ <span>Git</span><b>${esc(s.git)}</b></div>`);
+  const problem = findings.filter((f: any) => f.level === "error" || f.level === "warning");
+  if (!problem.length) return `<div class="overline">CONFIGURATION CHECK</div>${ready.join("")}`;
+  const shown = problem.slice(0, 4);
+  const more = problem.length - shown.length;
+  return `<div class="overline">CONFIGURATION CHECK</div>${shown.map((f: any) => `<div class="diag-item">
+      <div class="diag-title ${f.level === "error" ? "err" : "warn"}">${f.level === "error" ? "✕" : "!"} ${esc(f.message)}</div>
+      ${f.suggestion ? `<div class="small muted">${esc(f.suggestion)}</div>` : ""}
+      ${f.suggested_config ? `<div class="diag-code"><pre class="mono">${esc(f.suggested_config)}</pre><button class="btn ghost small" data-copy-text="${esc(f.suggested_config)}">Copy</button></div>` : ""}
+    </div>`).join("")}${more > 0 ? `<div class="small muted">+${more} more</div>` : ""}`;
 }
 
 async function diagnoseAddSiteDir(path: string) {
@@ -1170,59 +1176,78 @@ function renderModal(): string {
   const m = S.modal!;
   if (m.kind === "settings") {
     const s = S.settings;
-    return `<div class="modal-backdrop" data-close-modal="1"><div class="modal"><h3>Settings</h3>
-      <label><input type="checkbox" id="set-menu-bar" ${s.show_menu_bar_icon ? "checked" : ""}/> Show menu bar icon</label><br/>
-      <label><input type="checkbox" id="set-restart" ${s.restart_servers_on_open ? "checked" : ""}/> Start servers again when HugoKit opens</label><br/>
-      <label><input type="checkbox" id="set-changes" ${s.show_changes_before_publishing ? "checked" : ""}/> Show changes before publishing</label><br/>
-      <div class="form-row"><label>Appearance</label><select id="set-appearance">${["flat", "warm-gradient", "quartet", "liquid-glass"].map((a) => `<option value="${a}" ${s.appearance === a ? "selected" : ""}>${a}</option>`).join("")}</select></div>
-      <div class="section-title">Notifications</div>
-      ${Object.keys(s.notifications).map((k) => `<label><input type="checkbox" data-notif="${k}" ${s.notifications[k] ? "checked" : ""}/> ${k.replace(/_/g, " ")}</label><br/>`).join("")}
-      <div class="small">Banners are posted through macOS Notification Center. If none appear, allow notifications for Script Editor / HugoKit RS in System Settings.</div>
-      <button class="btn" id="open-notif-settings">Open Notification Settings…</button>
-      <div class="section-title">Hugo</div>
-      <div class="small">${S.hugo?.found ? `Hugo ${esc(S.hugo.info.version)}${S.hugo.info.extended ? " (extended)" : ""} at ${esc(S.hugo.info.path)}` : "Hugo not found"}</div>
-      <button class="btn" id="settings-retry-hugo">Retry Detection</button> <button class="btn" id="settings-install-hugo">Install Hugo</button>
-      <div class="section-title">Git</div>
-      <div class="small">${S.git?.found ? `Git ${esc(String(S.git.version).replace("git version ", ""))} at ${esc(S.git.path)} — used for source versioning and publishing` : "Git not found — publishing is blocked until Git is installed. Run xcode-select --install in Terminal."}</div>
-      <button class="btn" id="settings-retry-git">Retry Detection</button>
-      <div class="section-title">GitHub</div>
-      ${githubSectionHtml(s)}
-      <div class="section-title">Updates</div>
-      <div class="small">Current version ${esc(S.hugo?.app_version ?? "0.1.0")}. Checks the release feed only — no identifiers are sent.</div>
-      <button class="btn" id="check-update">Check for Updates…</button>
-      <div class="hr"></div>
-      <button class="btn primary" id="save-settings">Save</button> <button class="btn" data-close-modal="1">Close</button>
+    const cat = S.settingsCat ?? "general";
+    const cats: [string, string][] = [["general", "General"], ["notifications", "Notifications"], ["github", "GitHub"], ["environment", "Environment"], ["updates", "Updates"]];
+    let body = "";
+    if (cat === "general") {
+      body = `<div class="set-row"><label>Appearance</label><select id="set-appearance">${["flat", "warm-gradient", "quartet", "liquid-glass"].map((a) => `<option value="${a}" ${s.appearance === a ? "selected" : ""}>${a}</option>`).join("")}</select></div>
+        <label class="flag-inline"><span>Show menu bar icon</span><input type="checkbox" class="switch" id="set-menu-bar" ${s.show_menu_bar_icon ? "checked" : ""} /></label>
+        <label class="flag-inline"><span>Start servers again when HugoKit opens</span><input type="checkbox" class="switch" id="set-restart" ${s.restart_servers_on_open ? "checked" : ""} /></label>
+        <label class="flag-inline"><span>Show changes before publishing</span><input type="checkbox" class="switch" id="set-changes" ${s.show_changes_before_publishing ? "checked" : ""} /></label>`;
+    } else if (cat === "notifications") {
+      const labels: [string, string][] = [["publish_succeeded", "Publish succeeded"], ["publish_failed", "Publish failed"], ["server_started", "Server started"], ["server_stopped_unexpectedly", "Server stopped unexpectedly"]];
+      body = labels.map(([k, l]) => `<label class="flag-inline"><span>${l}</span><input type="checkbox" class="switch" data-notif="${k}" ${s.notifications?.[k] ? "checked" : ""} /></label>`).join("") + `<div style="margin-top:8px"><button class="btn" id="open-notif-settings">Open Notification Settings…</button></div>`;
+    } else if (cat === "github") {
+      body = githubSectionHtml(s);
+    } else if (cat === "environment") {
+      body = `<div class="env-row"><span class="env-name">Hugo</span><span class="env-val">${S.hugo?.found ? esc(S.hugo.info.version ?? "") : "—"}</span><button class="btn ghost small" id="settings-retry-hugo">Re-detect</button></div>
+        <div class="env-row"><span class="env-name">Git</span><span class="env-val">${S.git?.found ? esc(String(S.git.version ?? "").replace("git version ", "")) : "—"}</span><button class="btn ghost small" id="settings-retry-git">Re-detect</button></div>
+        <div class="env-row"><span class="env-name">Dart Sass</span><span class="env-val"></span></div>
+        <div style="margin-top:8px"><button class="btn ghost" id="copy-diagnostics">Copy diagnostics</button>${!S.hugo?.found ? ` <button class="btn" id="settings-install-hugo">Install Hugo</button>` : ""}</div>`;
+    } else {
+      body = `<div class="set-row"><label>Version</label><span class="mono">${esc(S.hugo?.app_version ?? "0.1.0")}</span></div>
+        <div><button class="btn" id="check-update">Check for Updates…</button></div>`;
+    }
+    return `<div class="modal-backdrop" data-close-modal="1"><div class="modal sheet settings-sheet">
+      <h3>Settings</h3>
+      <div class="settings-grid">
+        <div class="set-nav">${cats.map(([k, l]) => `<button class="nav-row ${cat === k ? "active" : ""}" data-set-cat="${k}">${l}</button>`).join("")}</div>
+        <div class="set-pane">${body}</div>
+      </div>
+      <div class="sheet-actions"><button class="btn ghost" data-close-modal="1">Close</button><button class="btn primary" id="save-settings">Save</button></div>
+    </div></div>`;
+  }
+  if (m.kind === "watch-folder") {
+    return `<div class="modal-backdrop" data-close-modal="1"><div class="modal sheet add-site-sheet"><h3>Watch folder</h3>
+      <div class="form-row"><label>Save directory</label><input id="watch-folder-path" class="mono" placeholder="/Users/you/Developer" /></div>
+      <div class="sheet-actions"><button class="btn ghost" data-close-modal="1">Cancel</button><button class="btn primary" id="do-watch-folder">Watch folder</button></div>
     </div></div>`;
   }
   if (m.kind === "add-site") {
-    return `<div class="modal-backdrop" data-close-modal="1"><div class="modal"><h3>Add Site</h3>
-      <div class="form-row"><label>Save directory</label><input id="add-site-path" placeholder="/Users/you/site" /></div>
-      <div class="small">Pick the folder that holds the site (its Hugo config, source repository and, once publishing, everything HugoKit manages under .hugokit/). The configuration check starts as soon as a folder is chosen.</div>
-      <div id="add-site-diag">${siteDiagHtml(S.addSiteDiag)}</div>
-      <button class="btn primary" id="do-add-site">Add Existing Site</button>
-      <div class="hr"></div><div class="section-title">Watch a folder</div>
-      <div class="form-row"><label>Projects folder</label><input id="watch-folder-path" placeholder="/Users/you/Developer" /></div>
-      <button class="btn" id="do-watch-folder">Watch Folder</button>
-      <div class="hr"></div><div class="section-title">Import from Git URL</div>
-      <div class="form-row"><label>URL</label><input id="import-url" placeholder="https://github.com/you/site" /></div>
-      <div class="form-row"><label>Into folder</label><input id="import-parent" placeholder="/Users/you/Developer" /></div>
-      <button class="btn" id="do-import-git">Clone and Add</button>
-    </div></div>`;
-  }
-  if (m.kind === "new-site") {
-    return `<div class="modal-backdrop" data-close-modal="1"><div class="modal"><h3>Create New Site</h3>
-      <div class="form-row"><label>Save directory</label><input id="ns-dir" placeholder="/Users/you/Sites/my-site" /></div>
-      <div class="small">The site is created in this folder (it must not exist yet); its name is the folder name.</div>
-      <div class="form-row"><label>Template</label><select id="ns-template"><option value="starter">HugoKit Starter</option><option value="blank">Blank (hugo new site)</option></select></div>
-      <div class="form-row"><label>Config format</label><select id="ns-format"><option>toml</option><option>yaml</option><option>json</option></select></div>
-      <div class="small">Starter sections</div>
-      <label><input type="checkbox" id="ns-opt-blog" checked/> Blog</label>
-      <label><input type="checkbox" id="ns-opt-projects" checked/> Projects</label>
-      <label><input type="checkbox" id="ns-opt-about" checked/> About page</label>
-      <label><input type="checkbox" id="ns-opt-theme" checked/> Theme toggle</label>
-      <label><input type="checkbox" id="ns-opt-tags" checked/> Tags &amp; categories</label><br/>
-      <label><input type="checkbox" id="ns-git" checked/> Initialise Git repository</label><br/>
-      <button class="btn primary" id="do-create-site">Create Site</button>
+    const tab = S.addSiteTab ?? "existing";
+    const tabs: [string, string][] = [["existing", "Existing folder"], ["new", "New site"], ["git", "From Git"]];
+    let body = "";
+    if (tab === "existing") {
+      body = `<div class="form-row"><label>Save directory</label><input id="add-site-path" class="mono" placeholder="/Users/you/site" /></div>
+        <div id="add-site-diag" class="diag-box">${siteDiagHtml(S.addSiteDiag)}</div>`;
+    } else if (tab === "new") {
+      body = `<div class="form-row"><label>Save directory</label><input id="ns-dir" class="mono" placeholder="/Users/you/Sites/my-site" /></div>
+        <div class="two-col">
+          <div class="form-row"><label>Config format</label><select id="ns-format"><option value="toml">TOML</option><option value="yaml">YAML</option><option value="json">JSON</option></select></div>
+          <div class="form-row"><label>Starter</label><select id="ns-template"><option value="starter">Starter</option><option value="blank">Blank</option></select></div>
+        </div>
+        <div class="starter-opts">
+          <label class="flag-inline"><span>Blog</span><input type="checkbox" class="switch" id="ns-opt-blog" checked /></label>
+          <label class="flag-inline"><span>Projects</span><input type="checkbox" class="switch" id="ns-opt-projects" checked /></label>
+          <label class="flag-inline"><span>About page</span><input type="checkbox" class="switch" id="ns-opt-about" checked /></label>
+          <label class="flag-inline"><span>Theme toggle</span><input type="checkbox" class="switch" id="ns-opt-theme" checked /></label>
+          <label class="flag-inline"><span>Tags &amp; categories</span><input type="checkbox" class="switch" id="ns-opt-tags" checked /></label>
+        </div>
+        <label class="flag-inline"><span>Initialise Git</span><input type="checkbox" class="switch" id="ns-git" checked /></label>`;
+    } else {
+      body = `<div class="form-row"><label>Repository URL</label><input id="import-url" class="mono" placeholder="https://github.com/you/site" /></div>
+        <div class="form-row"><label>Save directory</label><input id="import-parent" class="mono" placeholder="/Users/you/Developer" /></div>`;
+    }
+    const errs = (S.addSiteDiag?.findings ?? []).filter((f: any) => f.level === "error").length;
+    const primary = tab === "existing"
+      ? `<button class="btn primary" id="do-add-site">${errs ? "Add anyway" : "Add site"}</button>`
+      : tab === "new" ? `<button class="btn primary" id="do-create-site">Create site</button>`
+      : `<button class="btn primary" id="do-import-git">Clone and Add</button>`;
+    return `<div class="modal-backdrop" data-close-modal="1"><div class="modal sheet add-site-sheet">
+      <h3>Add site</h3>
+      <div class="seg seg-full">${tabs.map(([k, l]) => `<button class="seg-btn ${tab === k ? "active" : ""}" data-add-tab="${k}">${l}</button>`).join("")}</div>
+      ${body}
+      <div class="sheet-actions"><button class="btn ghost" data-close-modal="1">Cancel</button>${primary}</div>
     </div></div>`;
   }
   if (m.kind === "target") {
@@ -1497,7 +1522,7 @@ function bind() {
     S.siteId = prev; await refreshServer(id); render();
   });
   on("#add-site", "click", () => openModal("add-site"));
-  on("#new-site", "click", () => openModal("new-site"));
+  on("#new-site", "click", () => openModal("add-site", { focus: "new" }));
   on("#open-settings", "click", async () => { await refreshGithub(); openModal("settings"); });
   on("#start-server", "click", startServer);
   on("#stop-server", "click", stopServer);
@@ -1674,17 +1699,23 @@ function bind() {
     const kind = (e.currentTarget as HTMLElement).dataset.addKind!;
     S.addMenu = false;
     render();
-    if (kind === "new") openModal("new-site"); else openModal("add-site", { focus: kind });
+    if (kind === "watch") openModal("watch-folder"); else openModal("add-site", { focus: kind });
   });
   on("#status-source", "click", async () => { S.tab = "site"; S.section = "publishing"; await loadSectionData(); render(); });
   on("#status-issues", "click", async () => { S.tab = "site"; S.section = "check"; render(); });
   on("[data-close-modal]", "click", (e) => { if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.closeModal) closeModal(); });
+  on("[data-set-cat]", "click", (e) => { S.settingsCat = (e.currentTarget as HTMLElement).dataset.setCat!; render(); });
+  on("[data-add-tab]", "click", (e) => { S.addSiteTab = (e.currentTarget as HTMLElement).dataset.addTab as any; S.addSiteDiag = null; render(); });
+  on("[data-copy-text]", "click", (e) => { const t = (e.currentTarget as HTMLElement).dataset.copyText ?? ""; navigator.clipboard?.writeText(t); toast("Copied"); });
+  on("#copy-diagnostics", "click", async () => { const text = await call("copy_diagnostics_cmd"); await navigator.clipboard?.writeText(text); toast("Diagnostics copied"); });
   on("#save-settings", "click", async () => {
     const s = S.settings;
-    s.show_menu_bar_icon = ($("#set-menu-bar") as HTMLInputElement).checked;
-    s.restart_servers_on_open = ($("#set-restart") as HTMLInputElement).checked;
-    s.show_changes_before_publishing = ($("#set-changes") as HTMLInputElement).checked;
-    s.appearance = ($("#set-appearance") as HTMLSelectElement).value;
+    const chk = (sel: string, cur: boolean) => { const el = $(sel) as HTMLInputElement | null; return el ? el.checked : cur; };
+    s.show_menu_bar_icon = chk("#set-menu-bar", !!s.show_menu_bar_icon);
+    s.restart_servers_on_open = chk("#set-restart", !!s.restart_servers_on_open);
+    s.show_changes_before_publishing = chk("#set-changes", !!s.show_changes_before_publishing);
+    const app = $("#set-appearance") as HTMLSelectElement | null;
+    if (app) s.appearance = app.value;
     document.querySelectorAll("[data-notif]").forEach((el) => { s.notifications[(el as HTMLElement).dataset.notif!] = (el as HTMLInputElement).checked; });
     const ghid = $("#set-gh-client") as HTMLInputElement | null;
     if (ghid) s.github_client_id = ghid.value.trim() || null;
@@ -2079,7 +2110,12 @@ async function installFileDrop() {
   }
 }
 
-function openModal(kind: string, data?: any) { if (kind === "add-site") { S.addSiteDiag = null; } S.modal = { kind, data }; render(); }
+function openModal(kind: string, data?: any) {
+  if (kind === "add-site") { S.addSiteDiag = null; S.addSiteTab = data?.focus === "new" || data?.focus === "git" ? data.focus : "existing"; }
+  if (kind === "settings") S.settingsCat = S.settingsCat || "general";
+  S.modal = { kind, data };
+  render();
+}
 function closeModal() { S.modal = null; S.fixPreview = null; render(); }
 
 function targetKindSummary(t: any): string {
@@ -2243,7 +2279,7 @@ function onKey(e: KeyboardEvent) {
   }
   else if (meta && e.key === "n") { e.preventDefault(); if (S.tab === "pages") createPage(); }
   else if (meta && e.key === "o") { e.preventDefault(); openModal("add-site"); }
-  else if (meta && e.shiftKey && e.key.toLowerCase() === "n") { e.preventDefault(); openModal("new-site"); }
+  else if (meta && e.shiftKey && e.key.toLowerCase() === "n") { e.preventDefault(); openModal("add-site", { focus: "new" }); }
   else if (meta && e.key === "r" && !e.shiftKey) { e.preventDefault(); startServer(); }
   else if (meta && e.key === ".") { e.preventDefault(); stopServer(); }
   else if (meta && !e.altKey && !e.shiftKey && e.key === "p") { e.preventDefault(); const ids = publishTargetIds(); if (ids.length) void startPublish(ids); }
