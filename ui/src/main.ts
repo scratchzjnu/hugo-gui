@@ -2,12 +2,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { completionsFor, applyCompletion, type CompletionContext } from "./complete";
 import { dropPointInRect, caretIndexFromRange } from "./drop";
+import { pagePreviewUrl } from "./preview";
 import "./styles.css";
 
 // ---------- types ----------
 interface SiteRecord { id: string; name: string; path: string; pinned: boolean; group: string | null; emoji: string | null; archived: boolean; last_page: string | null; }
 interface SiteEntry { record: SiteRecord; valid: boolean; warning: string | null; pages: number; drafts: number; active_targets: number; }
-interface Page { path: string; section: string; title: string; date: string | null; draft: boolean; description?: string | null; tags: string[]; categories: string[]; publish_date?: string | null; expiry_date?: string | null; weight: number | null; is_section_landing: boolean; is_leaf_bundle: boolean; bundle_resources: string[]; word_count: number; char_count: number; reading_time_minutes: number; modified: number; }
+interface Page { path: string; url: string; section: string; title: string; date: string | null; draft: boolean; description?: string | null; tags: string[]; categories: string[]; publish_date?: string | null; expiry_date?: string | null; weight: number | null; is_section_landing: boolean; is_leaf_bundle: boolean; bundle_resources: string[]; word_count: number; char_count: number; reading_time_minutes: number; modified: number; }
 interface ServerState { Stopped?: null; Starting?: null; Running?: { port: number; url: string; pid: number }; ObservingExternal?: { port: number; pid: number }; Failed?: string; }
 interface Target { id: string; name: string; paused: boolean; kind: any; last_status?: string | null; last_published_at?: string | null; }
 
@@ -87,6 +88,8 @@ const serverState = (id: string | null) => (id ? S.server[id] ?? { Stopped: null
 const isRunning = (st: ServerState) => !!(st.Running || st.ObservingExternal);
 const portOf = (st: ServerState) => st.Running?.port ?? st.ObservingExternal?.port ?? 1313;
 const urlOf = (st: ServerState) => st.Running?.url ?? `http://localhost:${portOf(st)}/`;
+// Split / Preview show the selected page itself, not the server root (GitHub issue #2).
+const previewUrlFor = (st: ServerState, p: Page | null) => pagePreviewUrl(urlOf(st), p?.url ?? "/");
 
 // ---------- boot ----------
 async function boot() {
@@ -461,7 +464,7 @@ function renderSidebar(): string {
   const sites = S.sites.filter((s) => !s.record.archived);
   const groups: Record<string, SiteEntry[]> = {};
   for (const s of sites) { const g = s.record.pinned ? "Pinned" : (s.record.group || "Sites"); (groups[g] ||= []).push(s); }
-  let html = `<div class="sidebar"><div class="brand"><span class="dot-logo"></span>HugoKit RS</div>
+  let html = `<div class="sidebar"><div class="brand" data-tauri-drag-region="deep"><span class="dot-logo"></span>HugoKit RS</div>
     <input class="search" id="site-search" placeholder="Find a site" />
     <div class="site-list">`;
   for (const g of Object.keys(groups)) {
@@ -485,12 +488,14 @@ function renderSidebar(): string {
 
 function renderToolbar(): string {
   const rec = curSite();
-  if (!rec) return `<div class="toolbar"><span class="small">No site selected</span><span class="spacer"></span><button id="open-settings">Settings</button></div>`;
+  // The overlay title bar leaves the whole window to the webview, so the drag region has to be
+  // declared in HTML: toolbar background drags the window, buttons/links stay clickable (#1).
+  if (!rec) return `<div class="toolbar" data-tauri-drag-region="deep"><span class="small">No site selected</span><span class="spacer"></span><button id="open-settings">Settings</button></div>`;
   const st = serverState(rec.id);
   const running = isRunning(st);
   const errs = S.logs.filter((l) => l.level === "Error").length;
   const target = S.targets[0];
-  return `<div class="toolbar">
+  return `<div class="toolbar" data-tauri-drag-region="deep">
     <button id="start-server" class="${running ? "" : "primary"}" ${running ? "disabled" : ""}>▶ Start</button>
     <button id="stop-server" ${running ? "" : "disabled"}>■ Stop</button>
     <span class="server-pill">${running ? `<span style="color:var(--green)">●</span> <a href="#" id="open-browser">${esc(urlOf(st))}</a>` : "Stopped"} ${errs ? `· <span style="color:var(--red)">${errs} errors</span>` : ""}</span>
@@ -574,6 +579,8 @@ function renderMainColumn(): string {
   if (!S.selected) return `<div class="col-main"><div class="empty">Select a page, or press ⌘N to write a new one.</div></div>`;
   const p = S.selected;
   const st = serverState(S.siteId);
+  const running = isRunning(st);
+  const previewUrl = previewUrlFor(st, p);
   let html = `<div class="col-main"><div class="editor-wrap"><div class="editor">
     <h2>${esc(p.title)} ${S.pageDirty ? "•" : ""}</h2>
     <div class="mode-bar">
@@ -587,16 +594,22 @@ function renderMainColumn(): string {
       <button class="btn small" id="open-editor">Open in Editor</button>
     </div>
     ${S.showFind && S.editorMode !== "preview" ? `<div class="find-bar"><input id="find-input" placeholder="Find in page" value="${esc(S.findQuery)}" /><input id="replace-input" placeholder="Replace with" value="${esc(S.replaceQuery)}" /><button class="btn small" id="find-next">Next</button><button class="btn small" id="replace-all">Replace All</button><button class="btn small" id="find-close">✕</button></div>` : ""}
-    ${S.editorMode !== "preview" ? `<textarea id="page-editor">${esc(S.pageText)}</textarea>` : `<div class="small">Rendered preview ${isRunning(st) ? "uses your Hugo server" : "requires the server; start it from the toolbar"}.</div>`}
+    ${S.editorMode === "preview" ? `<div class="preview-frame">${previewIframeHtml(previewUrl, running)}</div>` : `<textarea id="page-editor">${esc(S.pageText)}</textarea>`}
     <div class="foot"><span>${p.word_count} words · ${p.char_count} chars · ${p.reading_time_minutes} min read</span><span>${esc(p.path)}</span></div>
   </div>`;
   if (S.editorMode === "split") {
-    html += `<div class="preview-pane"><div class="small" style="padding:6px 10px;border-bottom:1px solid var(--border)">${isRunning(st) ? esc(urlOf(st)) : "Server not running — press Start to load themed preview"}</div>
-      <iframe src="${esc(urlOf(st))}" ${isRunning(st) ? "" : 'srcdoc="<p style=\'padding:16px;font-family:system-ui\'>Start the server to see the themed preview.</p>"'}></iframe></div>`;
+    html += `<div class="preview-pane"><div class="small" style="padding:6px 10px;border-bottom:1px solid var(--border)">${running ? esc(previewUrl) : "Server not running — press Start to load themed preview"}</div>
+      ${previewIframeHtml(previewUrl, running)}</div>`;
   }
   if (S.showInspector) html += renderInspector(p);
   html += `</div></div>`;
   return html;
+}
+
+// Both Split and Preview load the selected page's own URL; a stopped server gets a hint, not a dead iframe.
+function previewIframeHtml(url: string, running: boolean): string {
+  if (!running) return `<div class="small" style="padding:12px">Start the server to see the themed preview.</div>`;
+  return `<iframe title="Page preview" src="${esc(url)}"></iframe>`;
 }
 
 function renderInspector(p: Page): string {

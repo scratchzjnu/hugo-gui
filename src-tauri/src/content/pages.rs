@@ -15,6 +15,8 @@ use crate::domain::{AppError, Result};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Page {
     pub path: String,
+    /// Site-relative URL path the local Hugo server serves this page at, e.g. `/news/hello/`.
+    pub url: String,
     pub section: String,
     pub title: String,
     pub date: Option<String>,
@@ -82,6 +84,43 @@ pub fn count_words(body: &str) -> (usize, usize, usize) {
     (words, chars, minutes)
 }
 
+/// Site-relative URL path (`/news/hello/`) of a content file under Hugo's default pretty-URL rules:
+///
+/// - `content/<dir>/<name>.md` → `/<dir>/<name>/` (only the final extension is stripped, so
+///   `26.10-report.md` stays `26.10-report`, not `26`);
+/// - section landing `_index.md` and leaf bundles `<dir>/index.md` → the directory URL;
+/// - front matter `slug` replaces the last segment, explicit `url` wins outright.
+///
+/// The path is lower-cased like Hugo does by default (`disablePathToLower` is off).
+pub fn page_url_path(rel_path: &str, text: &str) -> String {
+    let rel = rel_path.replace('\\', "/");
+    let rel = rel.trim_start_matches("./").trim_start_matches('/');
+    let rel = rel.strip_prefix("content/").unwrap_or(rel);
+    if let Some(u) = get_field(text, "url") {
+        let u = u.trim().trim_matches('/');
+        if !u.is_empty() {
+            let s = format!("/{u}");
+            // An explicit `url` is taken as written when it ends in a file, else as a directory.
+            return if s.ends_with(".html") || s.ends_with(".xml") || s.ends_with(".htm") { s } else { format!("{}/", s.trim_end_matches('/')) };
+        }
+    }
+    let mut segments: Vec<String> = rel.split('/').filter(|s| !s.is_empty()).map(|s| s.to_string()).collect();
+    let file = segments.pop().unwrap_or_default();
+    let stem = match file.rsplit_once('.') {
+        Some((before, ext)) if !ext.is_empty() && !ext.contains('/') && CONTENT_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()) => before.to_string(),
+        _ => file.clone(),
+    };
+    match stem.as_str() {
+        "_index" | "index" => {}
+        _ => {
+            let slug = get_field(text, "slug").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            segments.push(slug.unwrap_or(stem));
+        }
+    }
+    let path = segments.join("/").to_lowercase();
+    if path.is_empty() { "/".to_string() } else { format!("/{path}/") }
+}
+
 fn page_from_file(site_root: &Path, rel: &Path) -> Option<Page> {
     let full = safe_join(site_root, rel).ok()?;
     let text = fs::read_to_string(&full).ok()?;
@@ -121,8 +160,10 @@ fn page_from_file(site_root: &Path, rel: &Path) -> Option<Page> {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
+    let rel_string = rel.to_string_lossy().replace('\\', "/");
     Some(Page {
-        path: rel.to_string_lossy().to_string(),
+        url: page_url_path(&rel_string, &text),
+        path: rel_string,
         section,
         title,
         date: get_field(&text, "date"),
@@ -809,6 +850,38 @@ mod tests {
         assert_eq!(links.len(), 2);
         assert_eq!(links[0].line, 4);
         assert_eq!(links[1].line, 5);
+    }
+
+    #[test]
+    fn page_url_follows_hugo_pretty_urls_and_front_matter_overrides() {
+        // Regular page: only the final extension is stripped — a dated name keeps its dots and digits.
+        assert_eq!(page_url_path("content/news/26.10-yueqing-teacher-training-phase2.md", "+++\ntitle = \"x\"\n+++\n"), "/news/26.10-yueqing-teacher-training-phase2/");
+        assert_eq!(page_url_path("content/posts/hello-world.md", "+++\ntitle = \"x\"\n+++\n"), "/posts/hello-world/");
+        assert_eq!(page_url_path("content/about.md", ""), "/about/");
+        // Section landings and leaf bundles resolve to their directory; the home page is the root.
+        assert_eq!(page_url_path("content/news/_index.md", "---\ntitle: News\n---\n"), "/news/");
+        assert_eq!(page_url_path("content/_index.md", "+++\ntitle = \"Home\"\n+++\n"), "/");
+        assert_eq!(page_url_path("content/trip/index.md", "+++\ntitle = \"Trip\"\n+++\n"), "/trip/");
+        // slug replaces the last segment; an explicit url wins outright (both front matter formats).
+        assert_eq!(page_url_path("content/posts/a-post.md", "---\ntitle: A\nslug: \"short-name\"\n---\n"), "/posts/short-name/");
+        assert_eq!(page_url_path("content/posts/a-post.md", "+++\nslug = \"short-name\"\n+++\n"), "/posts/short-name/");
+        assert_eq!(page_url_path("content/posts/a-post.md", "---\ntitle: A\nurl: \"/go/deep-dive/\"\n---\n"), "/go/deep-dive/");
+        assert_eq!(page_url_path("content/posts/a-post.md", "---\nurl: /legacy.html\n---\n"), "/legacy.html");
+        // Paths are lower-cased like Hugo's default (disablePathToLower is off).
+        assert_eq!(page_url_path("content/Posts/Hello-World.md", ""), "/posts/hello-world/");
+    }
+
+    #[test]
+    fn scan_pages_records_the_served_url_for_every_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("content/news")).unwrap();
+        fs::write(root.join("content/news/26.10-report.md"), "+++\ntitle = \"R\"\n+++\nbody\n").unwrap();
+        fs::write(root.join("content/news/_index.md"), "---\ntitle: News\n---\n").unwrap();
+        let pages = scan_pages(root).unwrap();
+        let by_path = |p: &str| pages.iter().find(|x| x.path == p).map(|x| x.url.clone()).unwrap();
+        assert_eq!(by_path("content/news/26.10-report.md"), "/news/26.10-report/");
+        assert_eq!(by_path("content/news/_index.md"), "/news/");
     }
 
     #[test]

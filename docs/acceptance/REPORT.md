@@ -8,16 +8,16 @@
 
 | 检查 | 命令 | 结果 |
 | --- | --- | --- |
-| 单元测试 | `cd src-tauri && cargo test --lib` | 144 passed, 0 failed, 6 ignored（6 个 `#[ignore]` 手动测试全部已在本机跑通：真实 `.pkg` 解包、Dart Sass 联网下载安装、Dart Sass 装到系统 Hugo 旁、真实 GitHub OAuth 两端点 404 探测（设备码 + 轮询腿）、真实通知横幅） |
+| 单元测试 | `cd src-tauri && cargo test --lib` | 146 passed, 0 failed, 6 ignored（6 个 `#[ignore]` 手动测试全部已在本机跑通：真实 `.pkg` 解包、Dart Sass 联网下载安装、Dart Sass 装到系统 Hugo 旁、真实 GitHub OAuth 两端点 404 探测（设备码 + 轮询腿）、真实通知横幅） |
 | 实机联外/联远端测试（opt-in） | `HUGOKIT_LIVE_PYTHON=<venv python> scripts/live-hosts/run.sh`（即 `cargo test --test live_hosts -- --ignored`）；另有 `cargo test --lib publish::github::tests::real_github -- --ignored`（真实 OAuth 两端点） | 7 passed：真实 SFTP 服务器增量发布、真实显式 TLS FTP 服务器增量发布（含 53 文件分批）、真实 `git-http-backend` + Basic 认证下的带令牌 `git push`（第九轮新增）、真实 `api.github.com` Actions run 轮询（可选 `HUGOKIT_LIVE_GITHUB_TOKEN`，匿名 IP 配额耗尽时明示 SKIPPED 而非假绿）、真实登录钥匙串 token 往返；run.sh 另 skip 3 个需真实仓库/人工批准的测试，三者均已单独实跑通过：真实仓库 SSH 联测 `real_ssh_push_publishes_a_site_on_github`（`HUGOKIT_LIVE_SSH_REPO=owner/name`）、真实 token 发布 `real_token_publish_enables_pages_and_publishes`（`HUGOKIT_LIVE_GITHUB_REPO=owner/name`，读钥匙串 token）、设备码授权 `github_device_flow_authorizes_a_real_account`（用户已批准，token 入钥匙串）——见 §2.11 |
 | 集成测试（真实 Hugo） | `cargo test --test integration` | 4 passed（探测、Starter 建站并构建、隔离 Check 评分、Server 起停 + HTTP 探活） |
 | 资源回归测试 | `cargo test --test tray_icon_decode` | 1 passed（内嵌托盘 PNG 解码为 22×22 RGBA） |
 | Lint | `cargo clippy --all-targets` | 0 warning |
 | 前端类型 | `cd ui && npx tsc --noEmit` | 通过 |
 | 前端产物 | `npm run build` | `ui/dist` 生成（JS ≈ 92.9 KB，CSS ≈ 9.8 KB） |
-| 前端单测 | `cd ui && npm test` | 12 passed（`tests/complete.test.mjs` 9：`[[` 页面链接、`{{` 站点短代码/内置短代码/模板片段、短代码参数提示、relref 归一化、接受与光标位；`tests/drop.test.mjs` 3：拖放坐标换算、光标范围换算、按落点插入） |
+| 前端单测 | `cd ui && npm test` | 15 passed（`tests/complete.test.mjs` 9：`[[` 页面链接、`{{` 站点短代码/内置短代码/模板片段、短代码参数提示、relref 归一化、接受与光标位；`tests/drop.test.mjs` 3：拖放坐标换算、光标范围换算、按落点插入；`tests/preview.test.mjs` 3：Split/Preview 的 iframe URL 拼接站点 origin 与选中页自身路径、兼容子路径挂载、不同页面得到不同 URL） |
 
-单测分布（2026-12-30 第十一轮补充后，共 150 = 144 passed + 6 ignored）：app 20（platform 5 含 1 ignored / update 5 / urlscheme 5 / reference 2 / diagnostics 1 / qr 2）、check 18（fixes 12 / health 6）、config 6、content 21（frontmatter 4 / media 4 / pages 13 含 op_tests 5）、domain 11（paths 2 / site 3 / snapshot 4 / starter 2）、hugo 22（command 4 / detect 3 / install 11 含 2 ignored / log 2 / server 2）、publish 52（cancel 3 / github 35 含 2 ignored / manifest 4 / sftp 8 / tests 2）；另 `tests/live_hosts.rs` 9 个 `#[ignore]` 实机测试（7 个经 run.sh 自动执行通过，1 个真实仓库联测与环境变量运行通过，1 个设备码授权等人工批准）。
+单测分布（2026-12-31 第十二轮补充后，共 152 = 146 passed + 6 ignored）：app 20（platform 5 含 1 ignored / update 5 / urlscheme 5 / reference 2 / diagnostics 1 / qr 2）、check 18（fixes 12 / health 6）、config 6、content 23（frontmatter 4 / media 4 / pages 15 含 op_tests 5；新增 `page_url_follows_hugo_pretty_urls_and_front_matter_overrides`、`scan_pages_records_the_served_url_for_every_page`）、domain 11（paths 2 / site 3 / snapshot 4 / starter 2）、hugo 22（command 4 / detect 3 / install 11 含 2 ignored / log 2 / server 2）、publish 52（cancel 3 / github 35 含 2 ignored / manifest 4 / sftp 8 / tests 2）；另 `tests/live_hosts.rs` 9 个 `#[ignore]` 实机测试（7 个经 run.sh 自动执行通过，1 个真实仓库联测与环境变量运行通过，1 个设备码授权等人工批准）。
 
 逐条功能对照见 `docs/acceptance/PARITY.md`（F01–F12 每条目 → 代码位置 + 守护测试）。
 
@@ -241,6 +241,19 @@ Stop hook 仍指向「真实账号授权未验」，而用户卡在注册 OAuth 
 **新增联测**：`real_token_publish_enables_pages_and_publishes`（读 `load_github_token()` 的钥匙串 token → `prepare_and_publish_github_pages(root, target, Some(token))` → 断言 Pages `build_type=workflow`、run 与全部 job `conclusion=success`、站点 200 且正文含 `Home`）。`run.sh` 默认跳过三个需要真实仓库或人工批准/钥匙串的测试（设备码授权、SSH 推送、token 发布）。
 
 **计数**：`lib` 144 passed + 6 ignored（publish 50，其中 github 33）；前端 node test 12 pass；`scripts/verify.sh` ALL GREEN（新增 3f 守卫）；`scripts/live-hosts/run.sh` 7 passed + 3 skipped；三个 opt-in 测试单独运行全部通过：`github_device_flow_authorizes_a_real_account`、`real_ssh_push_publishes_a_site_on_github`、`real_token_publish_enables_pages_and_publishes`。
+
+### 2.12 第十二轮：真实用户反馈的两个缺陷（GitHub scratchzjnu/hugo-gui #2、#1）
+
+用户在真实安装的 `.app` 上使用自己的站点（`~/Dev/github/homepage/site`，65 页）后，在仓库提了两条带 `bug` 标签的 issue；本轮只修这两条，不新增功能。
+
+| 缺陷 | 根因 | 修复 | 真实窗口验收 |
+| --- | --- | --- | --- |
+| #2 换页时 Split / Preview 不跟随，预览永远停在首页 | `renderMainColumn` 两处把 iframe `src`（及 Split 标题栏 URL）写死为 `urlOf(st)` = 服务器根 URL；Preview 模式根本没有 iframe，只有一行提示文字 | ① Rust `content::pages::page_url_path`：按 Hugo 默认 pretty-URL 规则从内容路径推导站点相对 URL（只剥最后一个扩展名，`26.10-report.md` 不会变成 `26`；`_index.md` 与叶子包 `index.md` → 目录 URL；front matter `slug` 替换末段、`url` 整体覆盖；路径小写化），`Page` 新增 `url` 字段随 `scan_pages_cmd` 下发；② 前端 `ui/src/preview.ts` `pagePreviewUrl(base, pageUrl)` 拼服务器 origin 与页面 URL（兼容 baseURL 带子路径的 hugo server），`previewUrlFor` + `previewIframeHtml` 供 Split 与 Preview 共用；Preview 模式在编辑列内渲染 `preview-frame` 整幅 iframe；服务器未运行只给「Start the server…」提示不发请求 | 新构建 + 真实站点：Split 下当前页头部从 `…/news/26.05-yueqing-teacher-…` 点选另一页后变为 `…/news/26.11-project-ai-teaching-competency/`，右栏渲染该文（`screenshots/11`）；切到 Preview 模式整幅渲染当前页（`screenshots/12`）。推导规则与站点已构建的 `public/` 产物对账 **65/65** 全部命中 |
+| #1 窗口不能移动，双击标题栏不能最大化/还原 | `tauri.conf.json` 用 `titleBarStyle: "Overlay"`，整个窗口由 WKWebView 铺满，HTML 里没有任何 `data-tauri-drag-region`，Tauri 注入的 `drag.js` 永远匹配不上；capability 也只有 `core:default`，而 `core:window:default` 不含 `allow-start-dragging` | 工具栏（选站/空状态两种）与侧栏品牌区加 `data-tauri-drag-region="deep"`（按钮、链接、输入仍是 clickable 元素会阻断拖拽，不误触）；`capabilities/default.json` 显式加 `core:window:allow-start-dragging`；双击走 Tauri 2.13 的 macOS `mouseup` → `internal_toggle_maximize`（该权限本就在 `core:window:default`） | 新构建真实窗口 + 合成 CGEvent：工具栏空白 (800,50)→(880,100) 拖动，窗口 `(80,26,1280,820)`→`(160,27,1280,820)`（x +80）；纵向 (820,50)→(820,140)，y 27→88；品牌区拖动 y 88→128；双击工具栏空白 → 窗口 `(0,25,1440,823)` 最大化（`screenshots/13`），再双击 → 还原 `(160,88,1280,820)`；随后点 Log 按钮日志抽屉正常弹出（`No log output yet.`），按钮未被拖拽区吞掉 |
+
+**顺手抹掉一个自伤隐患**：`verify.sh` 的冒烟原来直接覆盖并无条件删除用户真实的 `sites.json`/`settings.json`（`rm -f "$SMOKE/sites.json"`）。本轮起改为运行前备份到临时目录、`trap EXIT` 恢复（原本不存在的文件才删除），复验后用户站点注册原样保留。
+
+**计数**：`lib` 146 passed + 6 ignored；前端 node test 15 pass；`scripts/verify.sh` ALL GREEN（新增 1c2 拖拽区守卫、3g 预览随页守卫）；`.app`/`.dmg` 重打（4.1MB）；QUALITY-GATES 新增 L15/L16；issue 32/33。
 
 ## 3. 功能清单对照（F01–F12）
 

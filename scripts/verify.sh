@@ -19,6 +19,15 @@ grep -q "frame-src http://localhost:\* http://127.0.0.1:\*" "$ROOT/src-tauri/tau
   && grep -q "NSAllowsLocalNetworking" "$ROOT/scripts/bundle-macos.sh"
 check $? "CSP + ATS allow local preview iframes"
 
+step "1c2/5 overlay title bar drag regions"   # GitHub issue #1
+# titleBarStyle Overlay leaves the whole window to the webview: without data-tauri-drag-region
+# nothing drags, and without the start-dragging capability the injected drag script is refused.
+grep -q 'class="toolbar" data-tauri-drag-region="deep"' "$ROOT/ui/src/main.ts" \
+  && grep -q 'class="brand" data-tauri-drag-region="deep"' "$ROOT/ui/src/main.ts" \
+  && grep -q '"core:window:allow-start-dragging"' "$ROOT/src-tauri/capabilities/default.json" \
+  && grep -q '"titleBarStyle": "Overlay"' "$ROOT/src-tauri/tauri.conf.json"
+check $? "toolbar + brand are drag regions, start-dragging permitted under the overlay title bar"
+
 step "1c/5 skill setup (setup-matt-pocock-skills: local-markdown issue tracker)"
 # Repo config written by the setup-matt-pocock-skills skill: AGENTS.md block, docs/agents/*,
 # single-context glossary + ADRs, and every issue as its own numbered file with a Status line.
@@ -100,6 +109,18 @@ grep -q "is_transient_poll_failure(&e) => return Ok(None)" "$ROOT/src-tauri/src/
   && grep -q "cannot call the Pages API to check or switch Pages on" "$ROOT/src-tauri/src/publish/github.rs"
 check $? "transient poll failures stay pending, the UI stops at expires_in, SSH pushes poll the workflow run"
 
+step "3g/5 preview follows the selected page"   # GitHub issue #2
+# Split and Preview used to pin the iframe to urlOf(st) — the server root — so switching pages
+# kept showing the home page; Preview had no iframe at all. The URL now comes from the page's
+# own site-relative `url` (computed in Rust from the content path + slug/url front matter).
+grep -q 'pagePreviewUrl(urlOf(st), p?.url ?? "/")' "$ROOT/ui/src/main.ts" \
+  && grep -q 'previewIframeHtml(previewUrl, running)' "$ROOT/ui/src/main.ts" \
+  && grep -q 'url: page_url_path(&rel_string, &text)' "$ROOT/src-tauri/src/content/pages.rs" \
+  && grep -q 'pub url: String' "$ROOT/src-tauri/src/content/pages.rs" \
+  && grep -q 'tests/preview.test.mjs' "$ROOT/ui/package.json" \
+  && ! grep -q 'iframe src="${esc(urlOf(st))}"' "$ROOT/ui/src/main.ts"
+check $? "Split/Preview iframes use the selected page's URL, Preview mode renders one, server root no longer pinned"
+
 step "4/5 release build"
 (cd "$ROOT/src-tauri" && cargo build --release 2>&1 | tail -1)
 check $? "cargo build --release"
@@ -108,6 +129,18 @@ step "5/5 desktop smoke (URL scheme -> hugo server -> HTTP -> UI heartbeat)"
 SMOKE="$HOME/Library/Application Support/hugokit-rs"
 BIN="$ROOT/src-tauri/target/release/hugokit-rs"
 [ -x "$BIN" ] || { echo "missing $BIN"; exit 1; }
+# The smoke temporarily replaces the user's site registry and settings. Keep them safe:
+# a developer running verify.sh on their own machine still has their real sites afterwards.
+VERIFY_BACKUP="$(mktemp -d /tmp/hugokit-verify-backup.XXXXXX)"
+for f in sites.json settings.json; do [ -f "$SMOKE/$f" ] && cp "$SMOKE/$f" "$VERIFY_BACKUP/$f"; done
+restore_user_state() {
+  for f in sites.json settings.json; do
+    if [ -f "$VERIFY_BACKUP/$f" ]; then cp "$VERIFY_BACKUP/$f" "$SMOKE/$f"; else rm -f "$SMOKE/$f"; fi
+  done
+  rm -f "$SMOKE/ui-heartbeat.txt"
+  rm -rf "$VERIFY_BACKUP"
+}
+trap restore_user_state EXIT
 SITE="$(mktemp -d /tmp/hugokit-verify.XXXXXX)/site"
 /usr/local/bin/hugo new site "$SITE" >/dev/null || exit 1
 mkdir -p "$SITE/layouts/_default" "$SITE/content/posts"
@@ -144,6 +177,7 @@ if [ -n "${PORT:-}" ]; then
 else echo "SKIPPED"; fi
 kill "$APP_PID" 2>/dev/null
 pkill -f "hugo server" 2>/dev/null
-rm -f "$SMOKE/sites.json" "$SMOKE/ui-heartbeat.txt"
+restore_user_state
+trap - EXIT
 echo; [ $FAIL -eq 0 ] && echo "ALL GREEN" || echo "SOME CHECKS FAILED"
 exit $FAIL
