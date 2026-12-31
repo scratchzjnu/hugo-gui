@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { completionsFor, applyCompletion, type CompletionContext } from "./complete";
 import { dropPointInRect, caretIndexFromRange } from "./drop";
+import { checkChip, railToggle, publishMenu, filterSites } from "./shell";
 import { pagePreviewUrl } from "./preview";
 import "./styles.css";
 
@@ -560,13 +561,14 @@ function renderStatusBar(): string {
 
 function renderSidebar(): string {
   if (S.railCollapsed) return "";
-  const q = S.siteSearch.trim().toLowerCase();
-  const sites = S.sites.filter((s) => !s.record.archived && (!q || s.record.name.toLowerCase().includes(q)));
+  const kept = new Set(filterSites(S.sites.filter((x) => !x.record.archived).map((x) => x.record), S.siteSearch));
+  const sites = S.sites.filter((x) => kept.has(x.record));
+  const railBtn = railToggle(false);
   const groups: Record<string, SiteEntry[]> = {};
   for (const s of sites) { const g = s.record.pinned ? "Pinned" : (s.record.group || "Sites"); (groups[g] ||= []).push(s); }
   let html = `<div class="rail">
     <div class="rail-head" data-tauri-drag-region="deep"><span class="dot-logo"></span><span class="brand-name">HugoKit</span>
-      <button class="rail-toggle" id="rail-toggle" title="Hide sidebar ⌘\\">‹</button></div>
+      <button class="rail-toggle" id="rail-toggle" title="${esc(railBtn.title)}">${railBtn.glyph}</button></div>
     <input class="search" id="site-search" placeholder="⌕  Search sites" value="${esc(S.siteSearch)}" />
     <div class="site-list">`;
   for (const g of Object.keys(groups)) {
@@ -598,7 +600,8 @@ function renderSidebar(): string {
 function renderToolbar(): string {
   const rec = curSite();
   // titleBarStyle Overlay: the webview fills the window, so the drag region is declared in HTML (#1).
-  const expand = S.railCollapsed ? `<button class="rail-toggle" id="rail-toggle" title="Show sidebar ⌘\\">›</button>` : "";
+  const rt = railToggle(S.railCollapsed);
+  const expand = S.railCollapsed ? `<button class="rail-toggle" id="rail-toggle" title="${esc(rt.title)}">${rt.glyph}</button>` : "";
   const wsTabs = `<div class="ws-tabs">${WS_TABS.map(([label, key]) => `<button class="ws-tab ${S.tab === key ? "active" : ""}" data-tab="${key}">${label}</button>`).join("")}</div>`;
   if (!rec) return `<div class="topbar" data-tauri-drag-region="deep">${expand}${wsTabs}<span class="spacer"></span><span class="small">No site selected</span></div>`;
   const st = serverState(rec.id);
@@ -607,17 +610,11 @@ function renderToolbar(): string {
     ? `<span class="svc"><a href="#" class="svc-addr" id="open-browser" title="Open in Browser">● ${esc(urlOf(st))} ↗</a><button class="icon-btn" id="restart-server" title="Restart">↻</button><button class="icon-btn" id="stop-server" title="Stop">■</button></span>`
     : `<button class="btn" id="start-server">▶ Start</button>`;
   const r = S.check;
-  let chip = `<button class="status-chip" id="open-check">Check</button>`;
-  if (r) {
-    const errs = (r.findings ?? []).filter((f: any) => String(f.severity).toLowerCase() === "error").length;
-    const warns = (r.findings ?? []).filter((f: any) => String(f.severity).toLowerCase() === "warning").length;
-    if (errs) chip = `<button class="status-chip red" id="open-check">✕ ${errs} ${errs === 1 ? "error" : "errors"}</button>`;
-    else if (warns) chip = `<button class="status-chip amber" id="open-check">! ${warns} ${warns === 1 ? "issue" : "issues"}</button>`;
-    else chip = `<button class="status-chip green" id="open-check">✓ Ready</button>`;
-  }
-  const active = S.targets.filter((t) => !t.paused);
+  const c = checkChip(r ? (r.findings ?? []) : null);
+  const chip = `<button class="status-chip ${c.tone === "neutral" ? "" : c.tone}" id="open-check">${esc(c.label)}</button>`;
+  const { active, allLabel } = publishMenu(S.targets);
   const pubMenu = S.pubMenu ? `<div class="menu pub-menu">
-      <button data-pub-all ${active.length ? "" : "disabled"}>All destinations (${active.length})</button>
+      <button data-pub-all ${active.length ? "" : "disabled"}>${esc(allLabel)}</button>
       ${active.length ? `<div class="menu-sep"></div>` + active.map((t) => `<button data-pub-target="${esc(t.id)}">${esc(t.name || t.id)}<span class="menu-sub">${esc(targetKindSummary(t))}</span></button>`).join("") : ""}
       <div class="menu-sep"></div>
       <button id="pub-manage">Manage destinations…</button>
