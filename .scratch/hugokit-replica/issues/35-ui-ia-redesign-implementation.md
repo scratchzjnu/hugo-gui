@@ -113,6 +113,8 @@ Feature: UI（F02/F04/F05/F06/F07/F08/F09/F10/F12 的界面层）
 - 2026-12-31 第 7 步（文案清扫与守卫）：`ui/src/main.ts` 清掉清单全部句子（含评审补的 14 条）以及 `No sites yet.`、`No earlier versions yet.`、内联目录/外部构建说明、QR 的 localhost 说明句、崩溃报告「was not uploaded anywhere」；新增 `ui/tests/copy-guard.test.mjs`（27 条禁句 + 12 个已删绑定/入口 id，`npm --prefix ui test` 19→21 passed）；`scripts/verify.sh` 新增 `3l/5 copy guard`（只扫 `ui/src/main.ts`，不扫后端 `Finding.detail` 与原型）。QUALITY-GATES L19 守卫落地。
 - 2026-12-31 第 8 步（零调用命令裁决）：见下方 Comments 的 19 行裁决表；当前 114 个注册命令里 UI 零调用 14 个（原 19 个中 `set_snapshot_settings`/`add_media_cmd`/`move_media`/`credential_status`/`copy_diagnostics_cmd` 5 个已接入口）。
 - 偏差与实现说明见 Comments。
+- 2026-12-31 自动化验收：`./scripts/verify.sh` **ALL GREEN**（clippy、lib 155 passed + 6 ignored、前端 21 passed（新增 copy-guard 2 测）、守卫 1c2/3b–3l 全绿、release 打包、桌面冒烟 `boot-ok sites=1 pages=1 targets=0 dom=3199`）。新构建已装回 `/Applications/HugoKit RS.app` 并启动，真实站点心跳 `boot-ok sites=1 pages=65 targets=1 dom=30521`，无启动失败。
+- 剩余：真实窗口逐页交互验收与截图 21–31（`docs/acceptance/screenshots/` 尚未落图）——当前 macOS 会话处于锁屏（`loginwindow` 前台），computer-use 取到的窗口帧为黑帧、AX 树被锁屏菜单栏占满，`screencapture` 无屏幕录制授权。解锁后按 issue 35 验收清单补齐截图并更新 REPORT §7 清单。
 
 ## Comments
 
