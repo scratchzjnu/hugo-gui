@@ -11,7 +11,7 @@
 ## 决策
 
 1. **三层骨架**：站点轨（全局：站点、Add site、Settings、Reference）→ 顶栏三工作区（Content · Media · Site）+ 三个执行位（服务控件、检查芯片、Publish ▾）→ 详情（编辑器 / 设置页 / Sheet）。工作区内的 Site 用左侧子导航：SITE（Config · Appearance · Server）、PUBLISH（Check · Publishing）、DATA（History）。
-2. **一个功能只有一个家**：同一件事只允许一个发起入口，其他位置最多只读显示结果。具体处置见 `IA.md §2.1`：删除 Site›General；工具栏的 Check/Templates/Log/Reference 分别归并到检查芯片、Appearance、状态栏、站点轨；目的地行不再放 Publish 按钮；轨底只留一个 `＋ Add site ▾` 菜单；侧栏圆点只表示运行状态。
+2. **一个功能只有一个家（GUI 内）**：同一件事只允许一个 GUI 发起入口，其他位置最多只读显示结果；快捷键、菜单栏图标、URL scheme 是系统级入口，登记在 `IA.md §2.3`，只转调同一动作、不算第二个家（2026-12-31 独立评审后修订）。具体处置见 `IA.md §2.1`：删除 Site›General；工具栏的 Check/Templates/Log/Reference 分别归并到检查芯片、Appearance、状态栏、站点轨；目的地行不再放 Publish 按钮；轨底只留一个 `＋ Add site ▾` 菜单；侧栏圆点只表示运行状态。
 3. **文字即标签**：界面文字只允许三种——控件标签、防错约束、失败后的下一步。禁止解释功能原理的句子与重复状态的句子；判据与逐条处置见 `IA.md §2.2`，实现直接照 `UI-SPEC.md §5 文案表`。
 4. **视觉语言延续**：不换皮。沿用现有暖色令牌（`--bg #F6F5F3`、`--accent #E4572E` 等），补齐 green/amber/red/info 的 soft 底、圆角、字阶与组件规格（`UI-SPEC.md §1–2`）。新增的只是组件规范化（Segmented、Switch、Pill、Status chip、Sheet、Inspector 列表）。
 5. **原型即规格（prototype-first）**：任何可见的界面变化，先改原型并在 `UI-SPEC.md` 记规格，再写实现。原型是单个多页 drawio 文件 `docs/design/prototype/hugokit-rs-ui-prototype.drawio`（16 页，01 设计系统 → 16 导航图），渲染图 `renders/NN-*.jpg` 随仓库提交；用 drawio MCP（`@next-ai-drawio/mcp-server`）生成与维护，不手改 XML。

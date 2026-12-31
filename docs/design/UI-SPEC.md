@@ -94,9 +94,9 @@
 
 ### 03 Editor — Inspector
 - Inspector 1008→1280（272），左 1px 边框，内边距 12。
-- `PAGE` 分区：Title / Date / Draft（开关行）/ Tags / Categories 五个字段（label 上、input 下 30 高）；分区右上 `Save` mini ghost（等价原 Save front matter，失焦即改但显式保存仍保留）。
+- `PAGE` 分区：Title / Date / Draft（标签在左、Switch 在右的一行）/ Tags / Categories 五个字段（其余四个 label 上、input 下 30 高）；分区右上 `Save` mini ghost，**只在点它时调用 `save_front_matter` 落盘**（不做失焦自动保存）。
 - `RESOURCES (2)`：文件名两行（12px mono）。
-- 一行三个等宽 ghost：`Linked from 3` · `Outline` · `Versions`。
+- 一行三个等宽 ghost：`Linked from 3` · `Outline` · `Versions`；点击任一个在按钮行**下方展开结果区**（`#inspector-extra`，高 ≤ 140，再点收起），不跳页、不弹 Sheet。`Linked from` 的计数来自 `backlinks_cmd`，页面打开时取一次。
 - `PAGE ACTIONS`：紧凑列表 `Duplicate`、`Rename / Move…`、`Translate…`、`Save as Archetype…`、`Open in editor`、`Move to Trash…`（red）。
 
 ### 04 Editor — Split preview
@@ -106,60 +106,64 @@
 
 ### 05 Media
 - 顶行 y60：标题 `Media` 18/600；右侧 `Search media` 200×30、`＋ Add files` soft、`New album` default。
-- 筛选行 y100：`All albums ▾`、`Images`、`Audio & video`、`Documents` 胶囊（选中共 accent-soft）。
+- 筛选行 y100：`All albums ▾`、`Images`、`Video`、`Documents` 胶囊（选中共 accent-soft；大小写与 01 页、原型 05 一致）。`Search media` 只是前端本地过滤，不调后端。
 - 网格起点 240,138；卡片 140×140，列距 14，行距 16；缩略图 140×96 圆角 8 底 `#EFEAE2`；名称 12/600 单行；元信息 11 muted `248 KB`。选中卡片 2px accent 描边。
-- 详情面板 1004→1280（276）：预览 236×160；文件名 13/600；三行属性（Album · Dimensions · Size · Modified）；`USED BY` 一行页面名；动作 `Quick Look`、`Rename`、`Move to Trash…`（danger，底部）；快捷键提示不进界面。
+- 详情面板 1004→1280（276）：预览 236×160；文件名 13/600；三行属性（Album · Dimensions · Size · Modified）；`USED BY` 一行页面名（取 `pages_using_media`）；动作 `Quick Look`、`Rename`、`Move to Trash…`（danger，底部）；快捷键提示不进界面；`＋ Add files` 接 `add_media_cmd`，拖拽移动接 `move_media`。
 
 ### 06 Site — Config
 - 子导航列 224→444（220，白底）：分组 Overline + 行（见 IA §4）。默认选中 `Config`。
 - 详情内边距 32：标题 `Config` 18/600 + 文件名胶囊 `hugo.yaml`；右上 Segmented `Structured | Raw`。
 - 表单宽 640：分区 Overline `BASICS` / `BUILD` / `AUTHOR`；字段行 label 150 + 输入 430、h30；开关用 Switch。
-- 底部吸底条（y 750 高 44，上边框）：左 `3 unsaved changes`（无改动时 `Up to date`，11 muted）；右 `Revert` ghost + `Save ⌘S` soft。diff 在 Raw 视图即见；Structured 下保存前弹 diff 预览 Sheet（沿用 Fix preview 样式）。
+- 底部吸底条（y 750 高 44，上边框）：左 `3 unsaved changes`（无改动时 `Up to date`，11 muted；脏字段计数是前端新增状态）；右 `Revert` ghost + `Save ⌘S` soft。diff 在 Raw 视图即见；Structured 下保存前弹 diff 预览 Sheet（沿用 Fix preview 样式；本 Sheet 不单独画页）。
 - `config/` 目录站点：详情区只有一个 `Open in Finder` 按钮。
 
 ### 07 Site — Appearance
 - 标题 `Appearance`。左卡（476→776，300 宽）：`THEME` Overline；两行主题（`PaperMod` 激活，前有实心点；`hugo-book` 未激活）；`＋ New theme` default 按钮（点开内联一行：名称输入 + `Create`，选项放弹出 Popover：include placeholder / set active）。
-- 右卡（800→1264）：`TEMPLATES` Overline + 右 `Preview with ▾`（选项为真实内容页）；模板树行 h26：名称 12 mono + 右来源胶囊 `Project` / `PaperMod`；选中行 accent-soft。
-- 模板预览：点树行后在下方（或替换右侧）显示当前模板渲染的真实页面预览，标题 `Preview — partials/head.html` + `Close`。
+- 右卡（800→1264）：`TEMPLATES` Overline + 右 `Preview with ▾`（选项为真实内容页，调用 `template_preview_info(page_path)`；不再是静态标签）；模板树行 h26：名称 12 mono + 右来源胶囊 `Project` / `PaperMod`；选中行 accent-soft。
+- 模板预览：点树行后**在右卡内把树替换成预览帧**（唯一形态，不开 Sheet），标题 `Preview — partials/head.html` + `Close`。
 
 ### 08 Site — Server
-- 标题 `Server`。字段 `Port` 1313（100 宽）；`FLAGS` Overline：六个 Switch 行 `Include drafts`、`Include future content`、`Include expired content`、`Disable fast render`、`Preview on LAN`、`Open in browser when starting`。
-- `MAINTENANCE`：`Clear cache`、`Clean public/`（danger 文案，服务运行时禁用并给 tooltip `Stop the server first`）。
+- 标题 `Server`。字段 `Port` 1313（100 宽）；`FLAGS` Overline：六个 Switch 行 `Include drafts`、`Include future content`、`Include expired content`、`Disable fast render`、`Preview on LAN`、`Open in browser when starting`（现有 `onchange` 只是 5 个 checkbox，需补这一个并全部经 `set_server_options`）。
+- `MAINTENANCE`：`Clear cache`、`Clean public/`（danger 文案，服务运行时禁用并给 tooltip `Stop the server first`）、`LAN QR`（打开 QR Sheet，`server_qr_cmd`；仅 `Preview on LAN` 开启且服务运行时可用）。
 - 本页不出现运行状态、不出现 Start/Stop/Restart。
 
 ### 09 Site — Publishing
 - 标题 `Publishing`。三段式卡片，宽 772（476→1248）。
 - **Source**（卡 h≈168）：标题行 `Source` 13/600 + 右侧 Switch（`Push on publish`，开关右侧小字标签只放一次）；开启时两列：`Repository`（等宽，宽 420，placeholder 为 origin）、`Branch`（等宽，130）、`Test` default 按钮、`Credentials…` ghost（打开 Sheet：Token / SSH key file / Passphrase + 逐条 `Store in Keychain` Switch）；状态行：`✓ Connected · SSH key`（green）或 `✕ Cannot reach github.com` + `Add credential` soft 按钮。仓库为空时字段填 origin 解析值。
-- **Destinations**：标题行 + `＋ Add destination` soft。每行卡片 h56：左类型胶囊（`SFTP`/`FTP`/`GitHub Pages`/`Local folder`/`External build`）+ 名称 13/600 + 次行摘要 11 muted；右状态 `Published 2h ago` / `Paused`（amber）/ `Ready` + `⋯` 菜单（Edit / Pause|Resume / Set up Pages / Remove）。行内 **没有** Publish 按钮。
-- **Build**：一行摘要：`Minify · GC · production ▾` 右侧 `Edit` ghost → 展开成 7 个 Switch + Environment 输入；默认折叠（记在 site.json 的 ui 状态即可，不必持久化）。
+- **Destinations**：标题行 + `＋ Add destination` soft。每行卡片 h56：左类型胶囊（`SFTP`/`FTP`/`GitHub Pages`/`Local folder`/`External build`）+ 名称 13/600 + 次行摘要 11 muted；右状态 `Published 2h ago` / `Paused`（amber）/ `Ready` + `⋯` 菜单（Edit / Pause|Resume / Set up Pages（**仅 GitHub Pages 目标出现**）/ Remove）。行内 **没有** Publish 按钮。
+- **Build**：一行摘要：`Minify · GC · production ▾` 右侧 `Edit` ghost → 展开成 7 个 Switch + Environment 输入；默认折叠（折叠状态是前端会话内存状态，**不写 site.json**——`SiteSettings` 没有 ui 字段）。
 - 外部构建目标：摘要 `Reminder only`；源推送关闭时该行次行显示 amber `Requires source push` + `Turn on` soft（直接切开关，不写说明句）。
 
 ### 10 Site — Check
 - 标题 `Check` + 右 `Check again` soft。
 - 评分卡：左大号分数 44/700（≥80 green / ≥50 amber / 其余 red）；右两行：状态 13/600（`Ready to publish` / `n issues to fix`）+ 元信息 11 muted `1.4 s · 65 pages · Hugo 0.146.2 · 14 builds`，末尾迷你趋势条（14 根 6px 竖条）；最右可留空。命令行不放这里。
-- Findings：按严重级别排序显示；每行：severity pill（`ERROR` red / `WARNING` amber / `NOTE` info）+ 标题 13/600 + detail 12 muted 单行 + 文件位置 11 mono faint；右侧 `Fix` soft（可修时）。空列表：绿色 `0 issues` 一行，无说明句。
+- **明确删除**现有 `renderCheckView` 的 4 个 stat 卡片（HTML pages / assets / build time / Hugo 版本）——它们的信息已在这一行元信息里。
+- Findings：按严重级别排序显示；每行：severity pill（`ERROR` red / `WARNING` amber / `NOTE` info）+ 标题 13/600 + detail 12 muted 单行 + 文件位置 11 mono faint；右侧 `Fix` soft（可修时）；`workflow-conflict` 类型另有第二动作 `Keep Actions…`（soft）。空列表：绿色 `0 issues` 一行，无说明句。
 
 ### 11 Site — History
-- 标题 `History` + 右 `Keep 50 versions ▾`（25 / 50 / 100）与 `Open folder` ghost。
-- 操作行卡 h≥56：左时间 11 muted（`Today 12:08`，宽 92）；主体：标题 13/600（`Edited 教育不是充填，而是点亮`、`Published to production`、`Batch edit · 6 pages`）+ 次行 11 muted（`1 file · content/posts/…md`）；右 `Restore` default + `⋯`（Undo file 在执行行内）。首行展开：内嵌 diff 块（mono 12，`+` 行 green-soft / `-` 行 red-soft，最多 6 行 + `Show full diff` ghost）。
+- 标题 `History` + 右 `Keep 50 versions ▾`（25 / 50 / 100，写 `set_snapshot_settings`）与 `Open folder` ghost（`reveal_in_finder` 传 `<site>/.hugokit/snapshots/`）。
+- 操作行卡 h≥56：左时间 11 muted（`Today 12:08`，宽 92）；主体：标题 13/600（`Edited 教育不是充填，而是点亮`、`Published to production`、`Batch edit · 6 pages`）+ 次行 11 muted（`1 file · content/posts/…md`）；右 `Restore` default + `⋯`（Undo file 是执行行内的内联按钮）。首行展开：内嵌 diff 块（mono 12，`+` 行 green-soft / `-` 行 red-soft，最多 6 行）。**不提供 `Show full diff`**：后端 `Operation` 只有 before/after 文件路径，不返回 diff 文本。
 
 ### 12 Publish — Review（Sheet 640）
 - 标题 `Publish`；右小字范围 `3 destinations`（11 muted）。
-- 行 1 `Check`：`✓ Ready` green，右 `2 warnings` ghost（跳 Site › Check 的 Warnings 过滤）；存在 error 时改 `✕ 2 errors` red + 右 `Open Check`，底部主按钮禁用。
+- 行 1 `Check`：`✓ Ready` green，右 `2 warnings` ghost（点击跳 Site › Check；Check 页没有 severity 过滤器，直接落到 findings 列表并由前端滚动到首条 WARNING）；存在 error 时改 `✕ 2 errors` red + 右 `Open Check`（原型画就绪态即可），底部主按钮禁用。
 - 行 2 `Source`：`3 files · commit locally, push → main`（推送关时 `3 files · local commit only`；Actions 目的地接管时 `pushed by GitHub Actions`）；下方至多 3 个文件行 mono 12（`M`/`A`/`D` 徽标）+ `+2 more` ghost。工作区干净：`Nothing to commit` 一行。
-- 行 3 `Destinations`：每目的地一行：类型胶囊 + 名称 + 右计数/说明：`7 files` / `up to date` / `Actions builds` / `Reminder only`；有目的地级错误用 red 一行 `✕ reason`。Paused 目的地不列出。
+- 行 3 `Destinations`：每目的地一行：类型胶囊 + 名称 + 右计数/说明：`7 files` / `up to date` / `Actions builds` / `Reminder only`；有目的地级错误用 red 一行 `✕ reason`。Paused 目的地**列出并带 `Paused` 徽标**：`All destinations (N)` 的 N 不含 paused，后端 `selected_targets` 也不按 paused 过滤（行内单发仍可执行）。
 - 底部：左 `⌘↩` 淡提示（可省）；右 `Cancel` ghost + `Publish` primary。`Show changes before publishing` 关闭时跳过本 Sheet 直接进入执行态。
 
 ### 13 Publish — Result（Sheet 640）
 - 标题 `Published`（✓ 圆标在标题左）或 `Publish failed`（✕ 红标）。
 - 步骤时间线（左侧 16px 状态字形列 + 文本 13，行距 26）：
-  `Committed 3 files · a1b2c3d`；`Pushed → main`（或 `Local commit only` / `Push via GitHub Actions`）；每个目的地一行：`SFTP · production — uploaded 3, deleted 1 · live ✓`；`GitHub Pages · blog — Actions run #128 · live ✓`；`External build · vercel — CI builds after push`。
+  `Committed 3 files`（后端只返回 `commit_message`，**不报 commit hash**）；`Pushed → main`（或 `Local commit only` / `Push via GitHub Actions`）；每个目的地一行：`SFTP · production — uploaded 3, deleted 1 · live ✓`；`GitHub Pages · blog — workflow completed · live ✓`（不报 run 号）；`External build · vercel — CI builds after push`。
 - 有失败时：失败步骤 ✕ + 原因 12 muted（可执行下一步）+ 底部 `Try again (n)` primary；成功时底部 `Done` primary。`Aborted` 情况：`Source push failed` 行 + `Nothing was published` 12 muted。
 - 失败变体见原型 13 右侧。
 
 ### 14 Add site（Sheet 560）
 - 标题 `Add site`；Segmented `Existing folder | New site | From Git`。
-- 字段 `Save directory`：输入（等宽）+ `Choose…` default。New site 时下面只多两行：`Starter` 下拉（Blank / Starter）与 `Initialise Git` Switch；站点名取目录名（不写说明句，输入框 placeholder 给示例即可）。From Git：`Repository URL` + `Save directory`。
+- 字段 `Save directory`：输入（等宽）+ `Choose…` default；站点名取目录名（placeholder 给示例，不写说明句）。
+- **New site 不清空现有选项**：目录字段下方两列紧凑排列 `Config format ▾`（TOML / YAML / JSON）与 `Starter ▾`（Blank / Starter），`Starter` 选中时展开 5 个 starter 选项 Switch（沿用现状，接 `create_site` 的 `config_format` / `starter_options`），再加 `Initialise Git` Switch。
+- **From Git**：`Repository URL` + 父目录（现有 `Into folder`，`import_git_site(parent, name)` 语义是父目录，UI 字段名标 `Save directory` 时按父目录解释并建子目录）。
+- 菜单 `＋ Add site ▾` 的第四项 `Watch folder…` 继承现状 `watch_folder` 面板（不在 14 页原型内）。
 - `CONFIGURATION CHECK` 区（目录输入 500ms 后自动出现，不阻断）：
   - 就绪态：每项一行 ✓（green）+ 标签；行：Hugo config `hugo.yaml`、baseURL、Theme、Hugo `0.146.2`、Git `2.39.5`、Test build `1.4 s`。
   - 问题态：✕/! 行 + 建议 12 muted + 建议配置用等宽代码块（`baseURL = "https://example.com/"`、`theme = "PaperMod"`）右带 `Copy` mini；最多显示 4 条，其余 `+3 more`。
@@ -167,14 +171,14 @@
 
 ### 15 Settings（Sheet 820×560）
 - 左导航 180：`General`、`Notifications`、`GitHub`、`Environment`、`Updates`；选中 accent-soft。
-- General：`Show changes before publishing` Switch（开）、`Restore running servers on launch` Switch（开）、`Menu bar icon` Switch（开）。
-- Notifications：`Publish results`、`Server errors` 两个 Switch + 系统通知权限一行（`Allow notifications` default，拒绝时显示 `Open System Settings`）。
-- GitHub：`Signed in as @scratchzjnu` + `Sign out` ghost；未登录：`Sign in with GitHub` primary + `Use a token` ghost；令牌不显示明文。
-- Environment：三行检测：`Hugo 0.146.2 /opt/homebrew/bin/hugo`、`Git 2.39.5`、`Dart Sass 1.32.1`，每行右 `Re-detect` ghost；Hugo/Git 缺失时行变 red + `Install Hugo` / `Copy install command`。
+- General：`Appearance` 四选一（`Flat` / `Warm gradient` / `Quartet` / `Liquid glass`，保留现有 `set_appearance` 能力）、`Show changes before publishing` Switch（开）、`Restore running servers on launch` Switch（开）、`Menu bar icon` Switch（开）。
+- Notifications：**四个** Switch（对齐 `NotificationSettings`）：`Publish succeeded`、`Publish failed`、`Server started`、`Server stopped unexpectedly` + 系统通知权限一行（`Allow notifications` default，拒绝时显示 `Open System Settings`）。
+- GitHub：`Signed in as @scratchzjnu` + `Sign out` ghost；未登录：`Sign in with GitHub` primary（下方 `Client ID` 输入，必需——`github_start_auth` 靠它）+ `Use a token` ghost（Token 输入 + 约束行 `Token scopes: repo, workflow`）；令牌不显示明文；SSH 身份命中时状态行 `SSH key detected · @login`。
+- Environment：检测行：`Hugo 0.146.2 /opt/homebrew/bin/hugo`、`Git 2.39.5`、`Dart Sass`（只显示是否就绪与路径，后端没有版本查询命令，不写版本号）；Hugo/Git 行右 `Re-detect` ghost，Hugo/Git 缺失时行变 red + `Install Hugo` / `Copy install command`。
 - Updates：`Version 1.0.0` + `Check for updates` default。
 
 ### 16 Navigation map
-- 非界面页：给开发对照的导航树与「入口收敛」清单，与 IA.md §2 一致。
+- 非界面页：给开发对照的导航树与「入口收敛」清单，与 IA.md §2 一致（**不受 §5 文案守卫约束**）。
 
 ## 5. 文案表（实现直接抄）
 
@@ -202,6 +206,8 @@
 | Publish 面板 | `Publish`；`3 destinations`；`Check`；`Source`；`Destinations`；`Nothing to commit`；`up to date`；`Actions builds`；`Publish`；`Cancel`；`Published`；`Publish failed`；`Try again (1)`；`Done`；`Source push failed`；`Nothing was published` |
 | Add site | `Add site`；`Existing folder`；`New site`；`From Git`；`Save directory`；`Choose…`；`Starter`；`Initialise Git`；`Repository URL`；`Configuration check`；`Add site` / `Add anyway` |
 | Settings | `General` `Notifications` `GitHub` `Environment` `Updates`；`Re-run detection`→`Re-detect`；`Check for updates` |
-| 失败下一步（允许的第三种文字） | `Cannot reach github.com`；`Stop the server first`；`Fix the build error above`；`xcode-select --install` |
+| 失败下一步（允许的第三种文字） | `Cannot reach github.com`；`Stop the server first`；`Fix the build error above`；`xcode-select --install`；`Check the password, or switch to an SSH key.`；`Use the address where the site is served.` |
 
 禁用：任何解释「这个功能怎么工作」的句子、任何以句号结尾的界面描述、任何重复顶栏状态的页面文字。
+
+守卫作用域（避免误扫）：只约束 `ui/src/main.ts` / `ui/index.html` 里的界面字符串；**不约束**后端 `Finding.detail` 等数据文本（如 `They fall back to the build date`、`breaks sub-path sites`）与原型 16 这类非界面说明页。

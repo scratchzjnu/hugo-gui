@@ -181,8 +181,18 @@ step "3k/5 design deliverables: IA + UI spec + 16-page drawio prototype + handof
   && grep -q 'L19' "$ROOT/docs/QUALITY-GATES.md" \
   && ! grep -q 'ftp-manifest-\*.json' "$ROOT/GLOSSARY.md" \
   && ! grep -q '存放快照与本地设置' "$ROOT/GLOSSARY.md" \
-  && grep -q 'Workspace（工作区）' "$ROOT/GLOSSARY.md"
-check $? "docs/design (IA.md, UI-SPEC.md, 16-page prototype + 16 renders), ADR-0008, glossary sync, issue 35 ready-for-agent"
+  && grep -q 'Workspace（工作区）' "$ROOT/GLOSSARY.md" \
+  && grep -q '^### 2.3 非 GUI 入口' "$ROOT/docs/design/IA.md" \
+  && grep -q '^### 8. 零调用命令的裁决' "$ROOT/.scratch/hugokit-replica/issues/35-ui-ia-redesign-implementation.md" \
+  && grep -q 'SUBAGENT-FEATURE-AUDIT' "$ROOT/docs/design/IA.md" \
+  && [ -f "$ROOT/docs/design/SUBAGENT-FEATURE-AUDIT.md" ] \
+  && grep -q '^## 一、功能清单与归类' "$ROOT/docs/design/SUBAGENT-FEATURE-AUDIT.md" \
+  && grep -q '^### P0' "$ROOT/docs/design/SUBAGENT-FEATURE-AUDIT.md" \
+  && grep -q 'L21' "$ROOT/docs/QUALITY-GATES.md" \
+  && ! grep -q 'Show full diff' "$ROOT/docs/design/prototype/hugokit-rs-ui-prototype.drawio" \
+  && ! grep -q 'a1b2c3d' "$ROOT/docs/design/prototype/hugokit-rs-ui-prototype.drawio" \
+  && ! grep -q 'Sync destinations when the source is ready' "$ROOT/docs/design/prototype/hugokit-rs-ui-prototype.drawio"
+check $? "docs/design (IA.md incl. non-GUI entry clause, UI-SPEC.md, 16-page prototype + 16 renders), independent subagent audit, ADR-0008, glossary sync, issue 35 ready-for-agent + step 8"
 
 step "4/5 release build"
 (cd "$ROOT/src-tauri" && cargo build --release 2>&1 | tail -1)
