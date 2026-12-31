@@ -212,3 +212,11 @@
 禁用：任何解释「这个功能怎么工作」的句子、任何以句号结尾的界面描述、任何重复顶栏状态的页面文字。
 
 守卫作用域（避免误扫）：只约束 `ui/src/main.ts` / `ui/index.html` 里的界面字符串；**不约束**后端 `Finding.detail` 等数据文本（如 `They fall back to the build date`、`breaks sub-path sites`）与原型 16 这类非界面说明页。
+
+## 6. 实现注记（issue 35 回写，2026-12-31）
+
+- **§05 Media**：`＋ Add files` 走 `add_media_cmd`，因未引入原生文件选择器，以路径输入（绝对路径一行一个）代替文件对话框，落盘目录默认 `static/media`；详情面板除 `Quick Look` / `Rename` 外多一个 `Move…` ghost（接 `move_media`，默认当前目录）；`USED BY` 由只读命令 `media_usage` 提供（页面名可点回 Content）。
+- **§03 Inspector**：`Versions` 仍以 Sheet 呈现（「不在本轮」保留现有内容）；`Linked from` / `Outline` 在 `#inspector-extra` 内联展开。
+- **§11 History**：文件明细行内联 `Undo file`；首行内嵌 diff 取 `FileChange.diff` 前 6 行。
+- **§14 Add site**：不画 `Choose…` 按钮（无原生目录选择器）；`Existing folder` 段只保留目录 + 检查；`Watch folder…` 与 `From Git` 各自独立。
+- **§06 Config**：`Structured` 保存前弹 `Review changes` diff Sheet 再落盘；`Raw` 直接保存；吸底条脏计数来自前端 `configEdits`。

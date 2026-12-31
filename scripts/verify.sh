@@ -194,6 +194,33 @@ step "3k/5 design deliverables: IA + UI spec + 16-page drawio prototype + handof
   && ! grep -q 'Sync destinations when the source is ready' "$ROOT/docs/design/prototype/hugokit-rs-ui-prototype.drawio"
 check $? "docs/design (IA.md incl. non-GUI entry clause, UI-SPEC.md, 16-page prototype + 16 renders), independent subagent audit, ADR-0008, glossary sync, issue 35 ready-for-agent + step 8"
 
+step "3l/5 copy guard (L19): labels only, no explanation sentences"   # issue 35 step 7
+# The shell speaks in labels, constraints and next steps. Explanation sentences and the
+# entry points the IA redesign removed must not come back into ui/src/main.ts.
+python3 - "$ROOT/ui/src/main.ts" <<'PY'
+import sys
+src = open(sys.argv[1]).read()
+banned = [
+    "Choose a section on the left", "Media library — choose a file", "Snapshots live in Application Support",
+    "Each publish commits source locally first", "Arrow keys move · Space Quick Look",
+    "Pick the folder that holds the site", "Built into an isolated folder first", "No build and no upload",
+    "was not uploaded anywhere", "Running at ", "Loading config…", "only issues device codes to registered OAuth Apps",
+    "Create a token at github.com/settings/tokens", "is registered to GitHub account",
+    "Banners are posted through macOS Notification Center", "Checks the release feed only",
+    "used for source versioning and publishing", "A full diff preview is written to Site",
+    "Running the pre-publish check for", "Committing source, pushing if enabled",
+    "The site check found blocking errors", "The server is listening on localhost only",
+    "Settings live in the config/ folder", "Configuration check · ready", "Configuration check · needs attention",
+    "Show full diff",
+]
+removed = ['on("[data-filter]"', 'on("[data-site-toggle]"', 'on("#save-server-opts"', 'on("#refresh-media"', 'id="page-sort"', 'data-site-toggle']
+hits = [b for b in banned if b in src] + [b for b in removed if b in src]
+if hits:
+    print("copy guard hits:", " | ".join(hits))
+sys.exit(1 if hits else 0)
+PY
+check $? "ui/src/main.ts: no removed explanation sentences or entry-point bindings"
+
 step "4/5 release build"
 (cd "$ROOT/src-tauri" && cargo build --release 2>&1 | tail -1)
 check $? "cargo build --release"

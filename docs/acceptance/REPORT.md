@@ -317,3 +317,10 @@ HugoKit RS.app/Contents/
 ## 6. 质量门槛
 
 `docs/QUALITY-GATES.md` 记录 L01–L14，每条来自一次真实缺陷（快照失败拒写、路径逃逸、凭据 Keychain、token 仅规范域名、tokio kill 必须 await、多行 JSON front matter、starter 创建缺 `static/css` 目录、托盘图标 PNG 合法性、前端改动必须重建内嵌资源、带凭据外部协议按客户端协议真实往返、`pub fn` 有测试不等于产品可达且子进程必须接管道、生成给外部系统执行的模板必须按其解析规则并在真实系统跑通、外部轮询区分传输失败与对方裁决并设截止时间）。
+
+## 7. 第十四轮：界面信息架构重设计落地（issue 35，2026-12-31）
+
+- 依据 `docs/design/IA.md`、`UI-SPEC.md`、16 页 drawio 原型与 ADR-0008，八步全部落地（见 issue 35 Progress 与 Comments）：骨架 v2（224 站点轨可折叠 ⌘\、顶栏 Content·Media·Site + 服务控件 + 检查芯片 + Publish ▾、状态栏 26）、Content（筛选/排序下拉、Batch edit、56 行高、编辑工具行 Segmented、Inspector 272 含内联 extra）、Media（专辑/类型筛选、140 网格、276 详情含 USED BY / Add files / Move）、Site 六页（Config Structured/Raw + diff Sheet、Appearance 内联模板预览、Server 6 flags 自动落盘 + 维护、Publishing 三卡 + 目的地 ⋯ 菜单 + 凭据 Sheet、Check 评分卡、History Keep/Open folder/内联 diff）、Publish Sheet 640（Review/Result，无 hash / run 号）、Add site 三段 Sheet、Settings 五分类 Sheet。
+- 前端单测 19→21（新增 `copy-guard.test.mjs`）；`scripts/verify.sh` 新增 `3l/5 copy guard`。后端新增只读命令 `media_usage`（包装 `pages_using_media`），其余命令契约未动。
+- 零调用命令：114 个注册命令中 UI 零调用 14 个，19 行裁决表见 issue 35 Comments（5 个接入、3 个 taxonomy 本轮不做、8 个非 UI/兼容路径保留、`site_overview` 留待 P2 删）。
+- 截图清单（`docs/acceptance/screenshots/`）：21-content-filters-sort、22-media-detail、23-site-config、24-site-appearance、25-site-server、26-site-publishing、27-site-check、28-site-history、29-publish-review、30-settings、31-add-site。

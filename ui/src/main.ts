@@ -654,7 +654,6 @@ function renderSidebar(): string {
       </div>`;
     }
   }
-  if (!S.sites.filter((x) => !x.record.archived).length) html += `<div class="empty">No sites yet.</div>`;
   const addMenu = S.addMenu ? `<div class="menu rail-menu">
       <button data-add-kind="existing">Existing folder…</button>
       <button data-add-kind="new">New site…</button>
@@ -1285,7 +1284,6 @@ function renderModal(): string {
       <div id="tgt-local" style="${hide(kind === "local")}">
         <div class="form-row"><label>Folder path</label><input id="tgt-local-path" placeholder="/Users/you/Sites/published" value="${esc(k.path ?? "")}" /></div>
         <div class="form-row"><label>Public URL</label><input id="tgt-local-public" placeholder="optional — used only for the live check" value="${esc((k.public_url ?? "") || "")}" /></div>
-        <div class="small">Built into an isolated folder first, then synced incrementally (only files this app synced before are touched).</div>
       </div>
       <div id="tgt-gh" style="${hide(kind === "github")}">
         <div class="form-row"><label>Repository</label><input id="gh-repo" placeholder="you/my-blog" value="${esc(k.repo ?? "")}" /></div>
@@ -1295,7 +1293,6 @@ function renderModal(): string {
         <div class="form-row"><label>baseURL</label><input id="gh-baseurl" placeholder="auto from repo" value="${esc(k.base_url ?? "")}" /></div>
       </div>
       <div id="tgt-external" style="${hide(kind === "external")}">
-        <div class="small">No build and no upload: HugoKit only reminds you that your external CI (e.g. Vercel) builds after the source push. Requires "Push source files to Git remote" under Source management.</div>
         <div class="form-row"><label>Public URL</label><input id="tgt-ext-public" placeholder="optional — https://www.example.com/" value="${esc((k.public_url ?? "") || "")}" /></div>
       </div>
       <div class="form-row"><label>Name (optional)</label><input id="tgt-name" placeholder="production" value="${esc(editing?.name ?? "")}" /></div>
@@ -1343,11 +1340,9 @@ function renderModal(): string {
   }
   if (m.kind === "qr") {
     const q = m.data;
-    const hint = q.bind_all
-      ? (q.lan_url ? "Scan on a phone or tablet on the same Wi-Fi network:" : "Bound to 0.0.0.0 but no LAN address was found. Join a Wi-Fi network and try again.")
-      : "The server is listening on localhost only. Enable “Preview on this network (--bind 0.0.0.0)” in Server options, then start the server to get a LAN URL.";
+    const hint = q.bind_all ? (q.lan_url ? "Scan on a phone or tablet on the same Wi-Fi network:" : "Bound to 0.0.0.0 but no LAN address was found. Join a Wi-Fi network and try again.") : "";
     return `<div class="modal-backdrop" data-close-modal="1"><div class="modal" style="width:min(560px,96vw)"><h3>LAN Preview QR</h3>
-      <div class="small">${esc(hint)}</div>
+      ${hint ? `<div class="small">${esc(hint)}</div>` : ""}
       <div style="display:flex;gap:18px;align-items:center;margin:14px 0"><div style="width:220px;height:220px;flex:none;background:#fff;border-radius:8px;padding:6px">${q.svg}</div>
       <div><div><b>${esc(q.qr_target)}</b></div><div class="small">Local: ${esc(q.url)}</div>${q.lan_url ? `<div class="small">LAN: ${esc(q.lan_url)}</div>` : ""}<div class="small">Port ${esc(String(q.port))}</div></div></div>
       <button class="btn" data-close-modal="1">Close</button></div></div>`;
@@ -1366,7 +1361,7 @@ function renderModal(): string {
   }
   if (m.kind === "crash") {
     return `<div class="modal-backdrop"><div class="modal" style="width:min(760px,96vw)"><h3>Previous session ended unexpectedly</h3>
-      <div class="small">The last run crashed. This report stays on this Mac and was not uploaded anywhere.</div>
+      <div class="small">Last run crashed</div>
       <pre class="diff" style="max-height:50vh;overflow:auto">${esc(S.crashReport ?? "")}</pre>
       <button class="btn primary" id="dismiss-crash">Dismiss</button></div></div>`;
   }
@@ -1503,7 +1498,7 @@ function renderModal(): string {
   if (m.kind === "versions") {
     return `<div class="modal-backdrop" data-close-modal="1"><div class="modal"><h3>Versions</h3>
       ${(m.data ?? []).map((op: any) => `<div class="finding"><div class="body"><b>${esc(op.label)}</b><div class="small">${new Date(op.created_at).toLocaleString()}</div></div>
-        <button class="btn small" data-restore-version="${esc(op.id)}">Restore This Version</button></div>`).join("") || `<div class="small">No earlier versions yet.</div>`}
+        <button class="btn small" data-restore-version="${esc(op.id)}">Restore This Version</button></div>`).join("") || `<div class="small">—</div>`}
       <button class="btn" data-close-modal="1">Close</button></div></div>`;
   }
   return "";
@@ -1513,14 +1508,6 @@ function renderModal(): string {
 function bind() {
   const on = (sel: string, ev: string, fn: (e: any) => void) => document.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, fn));
   on("[data-site]", "click", async (e) => { if ((e.target as HTMLElement).dataset.siteToggle) return; await selectSite((e.currentTarget as HTMLElement).dataset.site!); });
-  on("[data-site-toggle]", "click", async (e) => {
-    e.stopPropagation();
-    const id = (e.currentTarget as HTMLElement).dataset.siteToggle!;
-    const st = serverState(id);
-    const prev = S.siteId; S.siteId = id;
-    if (isRunning(st)) { await call("stop_server", { siteId: id }); } else { try { S.server[id] = await call("start_server", { siteId: id }); } catch {} }
-    S.siteId = prev; await refreshServer(id); render();
-  });
   on("#add-site", "click", () => openModal("add-site"));
   on("#new-site", "click", () => openModal("add-site", { focus: "new" }));
   on("#open-settings", "click", async () => { await refreshGithub(); openModal("settings"); });
@@ -1581,14 +1568,6 @@ function bind() {
   });
   on("#show-versions", "click", async () => { const v = await call("page_versions", { siteId: S.siteId, path: S.selected!.path }); openModal("versions", v); });
   on("[data-restore-version]", "click", async (e) => { await call("restore_version", { siteId: S.siteId, opId: (e.currentTarget as HTMLElement).dataset.restoreVersion, path: S.selected!.path }); S.modal = null; toast("Version restored"); await openPage(S.selected!); });
-  on("#save-server-opts", "click", async () => {
-    const opts: any = { ...(S.siteSettings?.server ?? {}) };
-    opts.port = Number(($("#srv-port") as HTMLInputElement)?.value ?? opts.port);
-    document.querySelectorAll("[data-srv]").forEach((el) => { opts[(el as HTMLElement).dataset.srv!] = (el as HTMLInputElement).checked; });
-    await call("set_server_options", { siteId: S.siteId, options: opts });
-    S.siteSettings = await call("get_site_settings", { siteId: S.siteId });
-    toast("Server options saved");
-  });
   on("[data-srv]", "change", async (e) => {
     const el = e.currentTarget as HTMLInputElement;
     await saveServerOptions({ [el.dataset.srv!]: el.checked });

@@ -105,4 +105,46 @@ Feature: UI（F02/F04/F05/F06/F07/F08/F09/F10/F12 的界面层）
 ## Progress
 
 - 2026-12-31 第 1 步（骨架与令牌 + 站点轨折叠）已落地：`ui/src/styles.css` 补全令牌与 `.rail / .topbar / .ws-tabs / .statusbar / .subnav / .menu` 组件类；`render()` 改为「站点轨 224（可折叠 0）+ 顶栏 48（Content·Media·Site + 服务控件 + 检查芯片 + Publish ▾ 菜单）+ 内容区 + 状态栏 26」；站点轨 = 品牌 + 折叠控件 `‹` + 站点搜索（前端过滤，原先未接线）+ 只显示状态的圆点（不再可点启停）+ `＋ Add site ▾` 菜单（Existing / New / From Git / Watch folder…）+ Settings/Reference；Site 工作区改为 220 子导航（Config·Appearance·Server / Check·Publishing / History）+ 详情，删除 Site›General；Publish ▾ 打开菜单（All destinations (N) / 各未暂停目的地 / Manage destinations…），删除顶栏旧 Check/Templates/Log/Reference/Publish to X 按钮（Reference 移到轨底、Log 进状态栏、检查进芯片）；`⌘\` 折叠/展开站点轨，状态存全局 `settings.json` 的 `rail_collapsed`（`AppSettings` 新字段）。真实窗口截图 `docs/acceptance/screenshots/18-shell-content-workspace.jpg`、`19-site-workspace-subnav.jpg`、`20-rail-collapsed.jpg`；`rail_collapsed:true` 写入 settings.json 并复原为 false。前端 15 tests、lib 155 passed。
-- 待办：第 1 步余下（`--appearance` 面板类、按钮小尺寸变体统一、窗口无站点态细化）、第 2–8 步。
+- 2026-12-31 第 2 步（Content）：页面列 324 宽——`⌕ Search pages` + `＋ New`（soft）、`All sections ▾`/`All statuses ▾` 两个真下拉（status 含 All/Published/Drafts/Scheduled/Expired/Changed，section 取代原章节胶囊）、`Date ↓` 排序下拉（Date/Title/Custom order；Custom 时行内出现 ↑/↓ 调 `custom_order_cmd`，按 section 局部重排）、勾选后出现 `Batch edit (n)`（`batch_edit_cmd`）+ `Clear`、`SECTION · n` 分组 Overline、行高 56、元信息 `Mon DD · n words`、Draft（amber）/Scheduled（info）pill 紧随标题；编辑列：标题 18/600 + 路径 mono、工具行 Segmented `Write|Split|Preview` + `Find` + `Inspector` + `Save ⌘S`（soft），`Open in editor` 移到 Inspector；Split 预览头只显示地址，服务器未启动时整块显示 `▶ Start`；Inspector 272：`PAGE`（Title/Date/Draft(Switch)/Tags/Categories + 右上 ghost `Save` 只在点击时 `save_front_matter`）、`RESOURCES (n)`、一行 `Linked from n / Outline / Versions`（backlinks/outline 在 `#inspector-extra` 内联展开、再点收起；Versions 仍走 Sheet）、`PAGE ACTIONS` 紧凑列表（含 `Open in editor`）。
+- 2026-12-31 第 3 步（Media）：Media 占满内容区（左侧 324 列表不在本工作区），顶行 `Media` + `⌕ Search media`（前端本地过滤）+ `＋ Add files`（soft → `add_media_cmd`）+ `New album`；筛选行专辑下拉 `All albums ▾` + `Images`/`Video`/`Documents` 胶囊；网格卡片 140×140（96 高缩略块 + 名称 12/600 + 大小 11）、选中 2px accent 描边；右侧详情 276：预览块、文件名、`album · EXT`、大小、`USED BY`（新只读命令 `media_usage` 包 `pages_using_media`，页面名可点回 Content 打开）、`Quick Look`/`Rename`/`Move…`（`move_media`）与底部 `Move to Trash…`（danger）；卡片内三按钮与快捷键提示条删除（方向键/Space/Return/⌘⌫ 仍生效，作用于过滤后的列表）。
+- 2026-12-31 第 4 步（Site 六页）：Config（`Structured|Raw` Segmented、脏计数 `N unsaved changes`/`Up to date` 吸底条 + `Revert` + `Save ⌘S`、Structured 保存前弹 `Review changes` diff Sheet、Raw 直接保存；config/ 目录站点只剩 `Open in Finder`）；Appearance（左 THEME 卡 300：实心点 + Active pill、`＋ New theme` 内联名称/Create + 两个 Switch；右 TEMPLATES 卡：`Preview with…` 真 `<select>` 选内容页 → `template_preview_info(page_path)`、模板树 mono + 来源 pill、点行在右卡内把树换成 `Preview — <path>` 帧 + `Close`（唯一形态，原 template Sheet 不再使用））；Server（`Port`、六个 Switch 自动经 `set_server_options` 落盘——补上 `open_browser` 第六个 flag、`MAINTENANCE` 三个按钮：`Clear cache` / `Clean public/`（运行中禁用，tooltip `Stop the server first`）/ `LAN QR`（仅 Preview on LAN 且运行时可点）；不再显示运行状态与 Start/Stop/Restart）；Publishing（三卡 772 宽：Source 卡开关即存、Repository/Branch/`Test`/`Credentials…` Sheet（Token/SSH key file/Passphrase/Store in Keychain）+ 状态行 `✓ Connected · …` 或 `✕ …` + `Add credential`；Destinations 行卡：类型胶囊 + 名称 + 摘要 + 右侧 `Published 2h ago`/`Ready`/`Paused` pill + `⋯` 菜单（Edit / Pause|Resume / Set up Pages（仅 GitHub Pages）/ Remove），无行内 Publish；外部构建且源推送关时显示 `Requires source push` + `Turn on`；Build 卡折叠摘要 `Minify · GC · production` + `Edit` → 7 个 Switch + Environment + `Save`；旧折叠凭据块与三段解释句删除）；Check（`Check again` soft、评分卡 44/700 + `Ready to publish`/`n issues to fix` + `1.4 s · 65 pages · Hugo X · 14 builds` + 14 根趋势条；删除 4 个 stat 卡与命令行；findings 按 severity 排序：pill + 标题 + detail + 位置 + `Fix`（soft）+ `workflow-conflict` 的 `Keep Actions…`；空列表 `0 issues`）；History（`Open folder` ghost → `reveal_in_finder` 传 `.hugokit/snapshots`、`Keep 50 ▾` 菜单 25/50/100 → `set_snapshot_settings`；操作行卡：时间 92 + 标题 + `n files · path` 明细 + `Restore` + `⋯`；首行展开内嵌 diff（`FileChange.diff` 前 6 行 +/- 着色）；无 `Show full diff`、删除 Application Support 说明句与 Refresh 按钮）。Host 目标 Edit Sheet 打开时调 `credential_status` 显示 Password/Passphrase 已保存位置。
+- 2026-12-31 第 5 步（Publish Sheet 640）：`publishView` 保留 plan 供结果页用；planning/running（`Publishing…` + `Cancel` → `cancel_publish_cmd`）/plan（`Check` 行 `✓ Ready` + `n warnings`（点击关 Sheet → Site›Check 并滚到首条 WARNING）或 `✕ n errors` + `Open Check`，`Source` 行 `n files · commit locally, push → main` / `local commit only` / `pushed by GitHub Actions` + 至多 3 个 `M/A/D` 徽标文件行 + `+n more`，`Destinations` 行每目的地 `n files`/`up to date`/`Actions builds`/`Reminder only`，paused 目的地照列带 `Paused` pill，底 `Cancel` ghost + `Publish` primary（Check error 禁用））/done（`✓ Published` 或 `✕ Publish failed` 标题圆标；时间线 `Committed n files`（不报 hash）、`Pushed → branch`/`Push via GitHub Actions`/`Local commit only`/`Source push failed` + `Nothing was published`、每目的地 `Kind · name — message · live ✓/✗`，失败行 ✕ + 原因；成功 `Done`，失败 `Try again (n)`）。`startPublish` 顺手刷新缓存 check（只读缓存 60s）供 warnings 计数；⌘P 转调 `startPublish(all)`。
+- 2026-12-31 第 6 步（Add site / Settings）：Add site Sheet 560 三段 `Existing folder | New site | From Git`：Existing 只有 `Save directory` + 目录防抖诊断（`CONFIGURATION CHECK` Overline；就绪态逐项 ✓ Hugo config/baseURL/Theme/Hugo/Git；问题态行 + 建议 + 建议配置代码块 + `Copy`，最多 4 条 + `+n more`；存在 error 时主按钮 `Add anyway`）；New site 保留 `Config format ▾`（TOML/YAML/JSON）+ `Starter ▾`（Starter/Blank）+ 5 个 starter 选项 Switch（Blog/Projects/About page/Theme toggle/Tags & categories）+ `Initialise Git`；From Git 保留 `Repository URL` + 父目录（`import_git_site(parent, name)` 语义）；`Watch folder…` 走独立 Sheet（`#do-watch-folder` 不变）；说明段删除。Settings Sheet 820×560 左 `General/Notifications/GitHub/Environment/Updates`：General = `Appearance`（flat/warm-gradient/quartet/liquid-glass）+ `Show menu bar icon`/`Start servers again when HugoKit opens`/`Show changes before publishing` 三 Switch；Notifications = 四开关（Publish succeeded / Publish failed / Server started / Server stopped unexpectedly）+ `Open Notification Settings…`；GitHub = 未登录态 `Client ID` 输入 + `Token scopes: repo, workflow` 约束行 + `Sign in to GitHub…` + SSH 身份行 + `Use a token`；Environment = Hugo/Git（含 Re-detect）+ Dart Sass 行（无版本号）+ `Copy diagnostics`（`copy_diagnostics_cmd`）+ 缺 Hugo 时才出现 `Install Hugo`；Updates = 只留 `Version` + `Check for Updates…`。`#save-settings` 改为逐项 null 守卫（分类切换后只读存在的控件）；旧 `new-site` Modal 删除（并入 Add site 的 New site 段）。
+- 2026-12-31 第 7 步（文案清扫与守卫）：`ui/src/main.ts` 清掉清单全部句子（含评审补的 14 条）以及 `No sites yet.`、`No earlier versions yet.`、内联目录/外部构建说明、QR 的 localhost 说明句、崩溃报告「was not uploaded anywhere」；新增 `ui/tests/copy-guard.test.mjs`（27 条禁句 + 12 个已删绑定/入口 id，`npm --prefix ui test` 19→21 passed）；`scripts/verify.sh` 新增 `3l/5 copy guard`（只扫 `ui/src/main.ts`，不扫后端 `Finding.detail` 与原型）。QUALITY-GATES L19 守卫落地。
+- 2026-12-31 第 8 步（零调用命令裁决）：见下方 Comments 的 19 行裁决表；当前 114 个注册命令里 UI 零调用 14 个（原 19 个中 `set_snapshot_settings`/`add_media_cmd`/`move_media`/`credential_status`/`copy_diagnostics_cmd` 5 个已接入口）。
+- 偏差与实现说明见 Comments。
+
+## Comments
+
+### 2026-12-31 实施偏差（已回写 UI-SPEC）
+
+- 新增只读命令 `media_usage(site_id, path)`（包现有 `media::pages_using_media`）并注册：原 114 个命令里没有给 Media `USED BY` 取数的入口，未改任何既有命令契约。
+- 项目未引入原生文件选择器（无 tauri dialog 插件）：Media `＋ Add files` 用路径输入（prompt，绝对路径，一行一个，默认目录 `static/media`）接 `add_media_cmd`；Add site 不画 `Choose…` 按钮（UI-SPEC §14 该按钮已标注为未提供）。
+- Inspector 的 `Versions` 按「不在本轮」保留现有内容、外壳改 Sheet；`Linked from` / `Outline` 按 §03 在 `#inspector-extra` 内联展开。
+- History 文件明细行内联 `Undo file`，diff 取 `FileChange.diff` 前 6 行（后端字段存在，但不提供 whole-diff 视图，故无 `Show full diff`）。
+- Add site 的 `Existing folder` 不再包含 Watch/From Git 段落（分别进 `Watch folder…` Sheet 与 `From Git` 段）。
+- 其余控件文案、布局与原型 01–16 一致；`--appearance` 面板类、按钮小尺寸变体、无站点窗口态一并完成。
+
+### 2026-12-31 零调用命令裁决表（19 行）
+
+| # | 命令 | 裁决 | 处置 / 原因 |
+| --- | --- | --- | --- |
+| 1 | `set_snapshot_settings` | 保留并接入口 | History `Keep 50 ▾`（25/50/100）→ `saveSnapshotKeep` 调 `set_snapshot_settings` |
+| 2 | `add_media_cmd` | 保留并接入口 | Media `＋ Add files`（soft）→ `addMediaFiles`（prompt 绝对路径，默认 `static/media`） |
+| 3 | `move_media` | 保留并接入口 | Media 详情 `Move…` → `moveMedia`（prompt 目标目录，默认当前目录） |
+| 4 | `search_pages_cmd` | 明确不做界面，保留命令 | 页面列搜索仍是前端标题/路径/章节过滤；全文结果列表与高亮需要单独设计，排入后续 |
+| 5 | `taxonomy_values_cmd` | 本轮不做界面，保留命令 | 术语管理未进本轮导航（评审 §六 ①） |
+| 6 | `taxonomy_variants_cmd` | 本轮不做界面，保留命令 | 同上 |
+| 7 | `rename_taxonomy_cmd` | 本轮不做界面，保留命令 | 同上 |
+| 8 | `copy_diagnostics_cmd` | 保留并接入口 | Settings › Environment `Copy diagnostics`（ghost）→ 调命令写剪贴板 |
+| 9 | `credential_status` | 保留并接入口 | Host 目标 `Edit` Sheet 打开时读取，显示 `✓ Password · vault/Keychain`（及 Passphrase） |
+| 10 | `check_live_cmd` | 非 UI 调用，保留命令 | live 结果由 `run_publish_inner` 目标结果携带（`live_ok`），结果时间线显示 `live ✓/✗` |
+| 11 | `site_overview` | 保留但 UI 不调用 | `list_sites` 已提供每站 pages/drafts/active_targets；删除排入 P2 |
+| 12 | `rescan_folders` | 非 UI 调用，保留命令 | 启动/文件夹监听期后端内部使用 |
+| 13 | `log_stats` | 非 UI 调用，保留命令 | 后端日志存储内部统计 |
+| 14 | `mark_running_sites` | 非 UI 调用，保留命令 | 启动期恢复运行站点用 |
+| 15 | `notification_permission_status` | 非 UI 调用，保留命令 | 通知发送前内部检查 |
+| 16 | `handle_url_scheme` | 非 UI 调用，保留命令 | URL scheme 启动参数转调（IA §2.3） |
+| 17 | `publish_target_cmd` | 保留命令（旧兼容路径） | 前端只走 `run_publish_cmd`/`plan_publish_cmd`；清理排入 P2 |
+| 18 | `publish_all_cmd` | 保留命令（旧兼容路径） | 同上 |
+| 19 | `plan_changes_cmd` | 保留命令（旧兼容路径） | 同上 |
