@@ -24,6 +24,11 @@ const S = {
   siteSearch: "",
   pages: [] as Page[],
   filter: "all",
+  sectionFilter: "",
+  listMenu: null as null | "section" | "status" | "sort",
+  inspectorExtra: null as null | "backlinks" | "outline",
+  inspectorExtraHtml: "",
+  backlinkCount: 0,
   search: "",
   selected: null as Page | null,
   pageText: "",
@@ -306,6 +311,9 @@ async function openPage(p: Page) {
   const res = await call("read_page", { siteId: S.siteId, path: p.path });
   S.pageText = res.text;
   S.pageDirty = false;
+  S.inspectorExtra = null; S.inspectorExtraHtml = "";
+  const links = await call("backlinks_cmd", { siteId: S.siteId, path: p.path }).catch(() => []);
+  S.backlinkCount = Array.isArray(links) ? links.length : 0;
   await call("update_site_record", { id: S.siteId, lastPage: p.path }).catch(() => null);
   render();
 }
@@ -339,6 +347,18 @@ const pageWhen = (p: Page): number | null => { const raw = p.publish_date || p.d
 const isFuture = (p: Page) => { const t = pageWhen(p); return t !== null && t > Date.now(); };
 const isExpired = (p: Page) => { const t = p.expiry_date ? Date.parse(p.expiry_date) : NaN; return !isNaN(t) && t < Date.now(); };
 const isPublished = (p: Page) => !p.draft && !isFuture(p) && !isExpired(p);
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function fmtDay(raw: string | null | undefined): string {
+  if (!raw) return "";
+  const t = Date.parse(raw);
+  if (isNaN(t)) return String(raw).slice(5, 10);
+  const d = new Date(t);
+  return `${MONTHS[d.getMonth()]} ${String(d.getDate()).padStart(2, "0")}`;
+}
+const fmtCount = (n: number) => Number(n || 0).toLocaleString("en-US");
+const STATUS_FILTERS: [string, string][] = [["all", "All statuses"], ["published", "Published"], ["drafts", "Drafts"], ["scheduled", "Scheduled"], ["expired", "Expired"], ["changed", "Changed"]];
+const statusLabel = (key: string) => STATUS_FILTERS.find(([k]) => k === key)?.[1] ?? "All statuses";
+const sortLabel = (mode: string) => (mode === "title" ? "Title" : mode === "custom" ? "Custom order" : "Date ↓");
 function filteredPages(): Page[] {
   let list = S.pages;
   if (S.filter === "drafts") list = list.filter((p) => p.draft);
@@ -346,16 +366,19 @@ function filteredPages(): Page[] {
   else if (S.filter === "scheduled") list = list.filter((p) => isFuture(p));
   else if (S.filter === "expired") list = list.filter((p) => isExpired(p));
   else if (S.filter === "changed") list = list.filter((p) => Date.now() - p.modified < 24 * 3600 * 1000);
-  else if (S.filter.startsWith("section:")) list = list.filter((p) => p.section === S.filter.slice(8));
+  if (S.sectionFilter) list = list.filter((p) => (p.section || "") === S.sectionFilter);
   if (S.search.trim()) {
     const q = S.search.toLowerCase();
     list = list.filter((p) => p.title.toLowerCase().includes(q) || p.path.toLowerCase().includes(q) || p.section.toLowerCase().includes(q));
   }
   const sorted = [...list];
   if (S.sortMode === "title") sorted.sort((a, b) => a.title.localeCompare(b.title));
-  else if (S.sortMode === "custom") sorted.sort((a, b) => (a.weight ?? 999999) - (b.weight ?? 999999));
+  else if (S.sortMode === "custom") sorted.sort((a, b) => (a.weight ?? 999999) - (b.weight ?? 999999) || a.title.localeCompare(b.title));
+  else sorted.sort((a, b) => (pageWhen(b) ?? -Infinity) - (pageWhen(a) ?? -Infinity) || b.modified - a.modified);
   return sorted;
 }
+// Pages of one section in custom-order mode: only the section being reordered is written (custom_order_cmd takes a section).
+function sectionPaths(section: string): string[] { return filteredPages().filter((p) => (p.section || "") === section).map((p) => p.path); }
 
 // ---------- media ----------
 async function loadMedia() { if (S.siteId) S.media = await call("list_media", { siteId: S.siteId }); }
@@ -642,38 +665,52 @@ function renderListColumn(): string {
   }
   let html = `<div class="col-list">`;
   if (S.tab === "pages") {
-    const drafts = S.pages.filter((p) => p.draft).length;
-    const sections = Array.from(new Set(S.pages.map((p) => p.section).filter(Boolean)));
+    const sections = Array.from(new Set(S.pages.map((p) => p.section || ""))).sort();
+    const secLabel = S.sectionFilter ? (S.sectionFilter || "(root)") : "All sections";
+    const sectionMenu = S.listMenu === "section" ? `<div class="menu list-menu">
+        <button data-section-filter="" class="${S.sectionFilter === "" ? "on" : ""}">All sections</button>
+        <div class="menu-sep"></div>
+        ${sections.map((sec) => `<button data-section-filter="${esc(sec)}" class="${S.sectionFilter === sec ? "on" : ""}">${esc(sec || "(root)")}</button>`).join("")}
+      </div>` : "";
+    const statusMenu = S.listMenu === "status" ? `<div class="menu list-menu">
+        ${STATUS_FILTERS.map(([k, label]) => `<button data-status="${k}" class="${S.filter === k ? "on" : ""}">${label}</button>`).join("")}
+      </div>` : "";
+    const sortMenu = S.listMenu === "sort" ? `<div class="menu list-menu right">
+        <button data-sort="date" class="${S.sortMode === "date" ? "on" : ""}">Date ↓</button>
+        <button data-sort="title" class="${S.sortMode === "title" ? "on" : ""}">Title</button>
+        <button data-sort="custom" class="${S.sortMode === "custom" ? "on" : ""}">Custom order</button>
+      </div>` : "";
     html += `<div class="list-header">
-      <input id="page-search" placeholder="⌘F Search pages" value="${esc(S.search)}" />
-      <div class="list-filters">
-        <button class="chip ${S.filter === "all" ? "active" : ""}" data-filter="all">All ${S.pages.length}</button>
-        <button class="chip ${S.filter === "published" ? "active" : ""}" data-filter="published">Published ${S.pages.filter(isPublished).length}</button>
-        <button class="chip ${S.filter === "drafts" ? "active" : ""}" data-filter="drafts">Drafts ${drafts}</button>
-        <button class="chip ${S.filter === "scheduled" ? "active" : ""}" data-filter="scheduled">Scheduled ${S.pages.filter(isFuture).length}</button>
-        <button class="chip ${S.filter === "expired" ? "active" : ""}" data-filter="expired">Expired ${S.pages.filter(isExpired).length}</button>
-        <button class="chip ${S.filter === "changed" ? "active" : ""}" data-filter="changed">Changed ${S.pages.filter((p) => Date.now() - p.modified < 24 * 3600 * 1000).length}</button>
-        ${sections.map((s) => `<button class="chip ${S.filter === "section:" + s ? "active" : ""}" data-filter="section:${esc(s)}">${esc(s || "(root)")}</button>`).join("")}
+      <div class="search-row">
+        <input class="search" id="page-search" placeholder="⌕ Search pages" value="${esc(S.search)}" />
+        <button class="btn soft" id="new-page">＋ New</button>
       </div>
-      <div class="list-filters" style="align-items:center">
-        <select id="page-sort" title="Sort pages">
-          <option value="date" ${S.sortMode === "date" ? "selected" : ""}>Sort: Date</option>
-          <option value="title" ${S.sortMode === "title" ? "selected" : ""}>Sort: Title</option>
-          <option value="custom" ${S.sortMode === "custom" ? "selected" : ""}>Sort: Custom order</option>
-        </select>
-        ${S.checked.size ? `<button class="btn small primary" id="batch-edit">Batch Edit (${S.checked.size})…</button> <button class="btn small" id="clear-checked">Clear</button>` : ""}
+      <div class="filter-row">
+        <span class="menu-wrap"><button class="pill-btn ${S.sectionFilter ? "on" : ""}" id="section-menu">${esc(secLabel)} ▾</button>${sectionMenu}</span>
+        <span class="menu-wrap"><button class="pill-btn ${S.filter !== "all" ? "on" : ""}" id="status-menu">${esc(statusLabel(S.filter))} ▾</button>${statusMenu}</span>
+        <span class="spacer"></span>
+        <span class="menu-wrap"><button class="sort-btn" id="sort-menu" title="Sort pages">${esc(sortLabel(S.sortMode))}</button>${sortMenu}</span>
       </div>
-      <button class="btn small" id="new-page">＋ New Page (⌘N)</button>
+      ${S.checked.size ? `<div class="batch-bar"><button class="btn soft small" id="batch-edit">Batch edit (${S.checked.size})</button><button class="btn ghost small" id="clear-checked">Clear</button></div>` : ""}
     </div><div class="page-list">`;
-    for (const p of filteredPages()) {
-      const isChecked = S.checked.has(p.path);
-      html += `<div class="page-row ${S.selected?.path === p.path ? "active" : ""}" data-page="${esc(p.path)}">
-        <span class="title"><input type="checkbox" class="page-check" data-check="${esc(p.path)}" ${isChecked ? "checked" : ""}/> ${p.draft ? "◌ " : ""}${esc(p.title)} ${p.is_leaf_bundle ? `<span class="pill">📁 ${p.bundle_resources.length}</span>` : ""} ${p.is_section_landing ? `<span class="pill">section</span>` : ""}
-          ${S.sortMode === "custom" ? `<button class="btn small" data-move-page="up" data-path="${esc(p.path)}" title="Move up">↑</button><button class="btn small" data-move-page="down" data-path="${esc(p.path)}" title="Move down">↓</button>` : ""}</span>
-        <span class="meta">${esc(p.section || "(root)")} ${p.date ? "· " + esc(String(p.date).slice(0, 10)) : ""} · ${p.word_count} words${p.weight !== null && p.weight !== undefined ? " · weight " + p.weight : ""}</span>
-      </div>`;
+    const list = filteredPages();
+    const groups: [string, Page[]][] = [];
+    for (const p of list) { const key = p.section || ""; const g = groups.find(([k]) => k === key); if (g) g[1].push(p); else groups.push([key, [p]]); }
+    for (const [sec, pages] of groups) {
+      html += `<div class="page-group">${esc((sec || "(root)").toUpperCase())} · ${pages.length}</div>`;
+      for (const p of pages) {
+        const checked = S.checked.has(p.path);
+        const pills = `${p.draft ? `<span class="pill amber">Draft</span>` : ""}${!p.draft && isFuture(p) ? `<span class="pill info">Scheduled</span>` : ""}${p.is_leaf_bundle ? `<span class="pill neutral">${p.bundle_resources.length}</span>` : ""}`;
+        const move = S.sortMode === "custom" ? `<button class="move-btn" data-move-page="up" data-path="${esc(p.path)}" title="Move up">↑</button><button class="move-btn" data-move-page="down" data-path="${esc(p.path)}" title="Move down">↓</button>` : "";
+        html += `<div class="page-row ${S.selected?.path === p.path ? "active" : ""}" data-page="${esc(p.path)}">
+          <input type="checkbox" class="page-check" data-check="${esc(p.path)}" ${checked ? "checked" : ""} aria-label="Select page" />
+          <div class="page-body">
+            <div class="title">${esc(p.title)} ${pills}</div>
+            <div class="meta">${esc(fmtDay(p.date) || "—")} · ${fmtCount(p.word_count)} words${move}</div>
+          </div>
+        </div>`;
+      }
     }
-    if (!S.pages.length) html += `<div class="empty">This site has no pages yet. Press ⌘N to create one.</div>`;
     html += `</div>`;
   } else if (S.tab === "media") {
     html += `<div class="list-header"><button class="btn small" id="new-album">＋ New Album</button> <button class="btn small" id="refresh-media">Refresh</button></div><div class="media-area"><div class="media-grid">`;
@@ -684,7 +721,6 @@ function renderListColumn(): string {
         <button class="btn small" data-rename-media="${esc(m.path)}">Rename</button>
         <button class="btn small danger" data-trash-media="${esc(m.path)}">Trash</button></div>`;
     }
-    if (!S.media.length) html += `<div class="empty">No media yet. Use Add Media for a new album, or drop files in Finder.</div>`;
     html += `</div><div class="small" style="padding:8px 2px">Arrow keys move · Space Quick Look · Return rename · ⌘⌫ move to Trash</div></div>`;
   }
   html += `</div>`;
@@ -692,69 +728,75 @@ function renderListColumn(): string {
 }
 
 function renderMainColumn(): string {
-  if (!curSite()) return `<div class="col-main"><div class="empty">Open or create a Hugo site to get started.</div></div>`;
+  if (!curSite()) return `<div class="col-main"></div>`;
   if (S.tab === "site") return `<div class="col-main"><div class="site-pane">${S.section === "check" ? renderCheckView() : renderSiteSection()}</div></div>`;
   if (S.tab !== "pages") return `<div class="col-main"></div>`;
-  if (!S.selected) return `<div class="col-main"><div class="empty">Select a page, or press ⌘N to write a new one.</div></div>`;
+  if (!S.selected) return `<div class="col-main"><div class="empty-state"><button class="btn soft" id="new-page-main">＋ New page</button></div></div>`;
   const p = S.selected;
   const st = serverState(S.siteId);
   const running = isRunning(st);
   const previewUrl = previewUrlFor(st, p);
+  const shownUrl = previewUrl.replace(/^https?:\/\//, "");
   let html = `<div class="col-main"><div class="editor-wrap"><div class="editor">
-    <h2>${esc(p.title)} ${S.pageDirty ? "•" : ""}</h2>
+    <div class="doc-head">
+      <h2>${esc(p.title)}${S.pageDirty ? `<span class="dirty" title="Unsaved"> •</span>` : ""}</h2>
+      <div class="doc-path">${esc(p.path)}</div>
+    </div>
     <div class="mode-bar">
-      <button class="chip ${S.editorMode === "write" ? "active" : ""}" data-mode="write">Write</button>
-      <button class="chip ${S.editorMode === "split" ? "active" : ""}" data-mode="split">Split</button>
-      <button class="chip ${S.editorMode === "preview" ? "active" : ""}" data-mode="preview">Preview</button>
-      <span class="spacer" style="flex:1"></span>
-      <button class="btn small" id="save-page">Save ⌘S</button>
-      <button class="btn small" id="toggle-find">Find ⌘F</button>
-      <button class="btn small" id="toggle-inspector">Inspector</button>
-      <button class="btn small" id="open-editor">Open in Editor</button>
+      <div class="seg" role="tablist">
+        <button class="seg-btn ${S.editorMode === "write" ? "active" : ""}" data-mode="write">Write</button>
+        <button class="seg-btn ${S.editorMode === "split" ? "active" : ""}" data-mode="split">Split</button>
+        <button class="seg-btn ${S.editorMode === "preview" ? "active" : ""}" data-mode="preview">Preview</button>
+      </div>
+      <span class="spacer"></span>
+      <button class="btn ${S.showFind ? "soft" : ""}" id="toggle-find" title="Find ⌘F">Find</button>
+      <button class="btn ${S.showInspector ? "soft" : ""}" id="toggle-inspector" title="Inspector ⌥⌘I">Inspector</button>
+      <button class="btn soft save-btn" id="save-page" title="Save ⌘S">Save ⌘S</button>
     </div>
     ${S.showFind && S.editorMode !== "preview" ? `<div class="find-bar"><input id="find-input" placeholder="Find in page" value="${esc(S.findQuery)}" /><input id="replace-input" placeholder="Replace with" value="${esc(S.replaceQuery)}" /><button class="btn small" id="find-next">Next</button><button class="btn small" id="replace-all">Replace All</button><button class="btn small" id="find-close">✕</button></div>` : ""}
     ${S.editorMode === "preview" ? `<div class="preview-frame">${previewIframeHtml(previewUrl, running)}</div>` : `<textarea id="page-editor">${esc(S.pageText)}</textarea>`}
-    <div class="foot"><span>${p.word_count} words · ${p.char_count} chars · ${p.reading_time_minutes} min read</span><span>${esc(p.path)}</span></div>
+    <div class="foot"><span>${fmtCount(p.word_count)} words · ${p.reading_time_minutes} min read</span><span>${esc(p.path)}</span></div>
   </div>`;
   if (S.editorMode === "split") {
-    html += `<div class="preview-pane"><div class="small" style="padding:6px 10px;border-bottom:1px solid var(--border)">${running ? esc(previewUrl) : "Server not running — press Start to load themed preview"}</div>
-      ${previewIframeHtml(previewUrl, running)}</div>`;
+    html += `<div class="preview-pane">${running ? `<div class="preview-head">${esc(shownUrl)}</div>${previewIframeHtml(previewUrl, true)}` : previewIframeHtml(previewUrl, running)}</div>`;
   }
   if (S.showInspector) html += renderInspector(p);
   html += `</div></div>`;
   return html;
 }
 
-// Both Split and Preview load the selected page's own URL; a stopped server gets a hint, not a dead iframe.
+// Both Split and Preview load the selected page's own URL; a stopped server gets a Start button, not a dead iframe.
 function previewIframeHtml(url: string, running: boolean): string {
-  if (!running) return `<div class="small" style="padding:12px">Start the server to see the themed preview.</div>`;
+  if (!running) return `<div class="preview-off"><button class="btn primary" data-start-server="1">▶ Start</button></div>`;
   return `<iframe title="Page preview" src="${esc(url)}"></iframe>`;
 }
 
 function renderInspector(p: Page): string {
+  const extra = S.inspectorExtra;
   return `<div class="inspector">
-    <div class="section-title">Page</div>
-    <label>Title <input id="fm-title" value="${esc(p.title)}" /></label>
-    <label>Date <input id="fm-date" value="${esc(p.date ?? "")}" placeholder="2026-01-31" /></label>
-    <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="fm-draft" ${p.draft ? "checked" : ""}/> Draft</label>
-    <label>Tags <input id="fm-tags" value="${esc(p.tags.join(", "))}" /></label>
-    <label>Categories <input id="fm-categories" value="${esc(p.categories.join(", "))}" /></label>
-    <button class="btn small" id="save-fm">Save front matter</button>
-    <div class="hr"></div>
-    <div class="section-title">Resources (${p.bundle_resources.length})</div>
-    ${p.bundle_resources.map((r) => `<div class="small">${esc(r)}</div>`).join("") || `<div class="small">None</div>`}
-    <div class="hr"></div>
-    <button class="btn small" id="show-backlinks">Linked from…</button>
-    <button class="btn small" id="show-outline">Outline</button>
-    <button class="btn small" id="show-versions">Versions</button>
-    <div id="inspector-extra" class="small"></div>
-    <div class="hr"></div>
-    <div class="section-title">Page actions</div>
-    <button class="btn small" id="copy-page">Duplicate</button>
-    <button class="btn small" id="rename-page">Rename / Move…</button>
-    <button class="btn small" id="translate-page">Translate…</button>
-    <button class="btn small" id="save-archetype">Save as Archetype…</button>
-    <button class="btn small danger" id="delete-page">Move to Trash…</button>
+    <div class="insp-head"><div class="overline">PAGE</div><button class="btn ghost small" id="save-fm">Save</button></div>
+    <label class="field"><span>Title</span><input id="fm-title" value="${esc(p.title)}" /></label>
+    <label class="field"><span>Date</span><input id="fm-date" value="${esc(p.date ?? "")}" placeholder="2026-01-31" /></label>
+    <label class="field switch-row"><span>Draft</span><input type="checkbox" class="switch" id="fm-draft" ${p.draft ? "checked" : ""} /></label>
+    <label class="field"><span>Tags</span><input id="fm-tags" value="${esc(p.tags.join(", "))}" /></label>
+    <label class="field"><span>Categories</span><input id="fm-categories" value="${esc(p.categories.join(", "))}" /></label>
+    <div class="overline">RESOURCES (${p.bundle_resources.length})</div>
+    ${p.bundle_resources.map((r) => `<div class="res-item">${esc(r)}</div>`).join("") || `<div class="res-item none">None</div>`}
+    <div class="insp-links">
+      <button class="btn ghost small ${extra === "backlinks" ? "on" : ""}" id="show-backlinks">Linked from${S.backlinkCount ? ` ${S.backlinkCount}` : ""}</button>
+      <button class="btn ghost small ${extra === "outline" ? "on" : ""}" id="show-outline">Outline</button>
+      <button class="btn ghost small" id="show-versions">Versions</button>
+    </div>
+    <div id="inspector-extra" class="insp-extra"${extra ? "" : " hidden"}>${S.inspectorExtraHtml}</div>
+    <div class="overline">PAGE ACTIONS</div>
+    <div class="actions-list">
+      <button class="action-row" id="copy-page">Duplicate</button>
+      <button class="action-row" id="rename-page">Rename / Move…</button>
+      <button class="action-row" id="translate-page">Translate…</button>
+      <button class="action-row" id="save-archetype">Save as Archetype…</button>
+      <button class="action-row" id="open-editor">Open in editor</button>
+      <button class="action-row danger" id="delete-page">Move to Trash…</button>
+    </div>
   </div>`;
 }
 
@@ -1028,7 +1070,6 @@ function renderModal(): string {
   }
   if (m.kind === "batch") {
     return `<div class="modal-backdrop" data-close-modal="1"><div class="modal"><h3>Batch Edit (${S.checked.size} pages)</h3>
-      <div class="small">A full diff preview is written to Site › History before anything changes.</div>
       <div class="form-row"><label>Draft state</label><select id="be-draft"><option value="keep">Keep as is</option><option value="draft">Mark as draft</option><option value="publish">Publish (not draft)</option></select></div>
       <div class="form-row"><label>Add tags</label><input id="be-add-tags" placeholder="comma, separated" /></div>
       <div class="form-row"><label>Remove tags</label><input id="be-remove-tags" placeholder="comma, separated" /></div>
@@ -1165,9 +1206,15 @@ function bind() {
   on("#restart-server", "click", restartServer);
   on("#open-browser", "click", async (e) => { e.preventDefault(); await call("open_url", { url: urlOf(serverState(S.siteId)) }); });
   on("#toggle-log", "click", async () => { S.showLog = !S.showLog; if (S.showLog) await refreshLogs(); render(); });
-  on("[data-tab]", "click", async (e) => { S.tab = (e.currentTarget as HTMLElement).dataset.tab as any; if (S.tab === "media") await loadMedia(); if (S.tab === "site") await loadSectionData(); render(); });
+  on("[data-tab]", "click", async (e) => { S.tab = (e.currentTarget as HTMLElement).dataset.tab as any; S.listMenu = null; S.addMenu = false; S.pubMenu = false; if (S.tab === "media") await loadMedia(); if (S.tab === "site") await loadSectionData(); render(); });
   on("[data-section]", "click", async (e) => { S.section = (e.currentTarget as HTMLElement).dataset.section!; await loadSectionData(); if (S.section === "check") S.check = S.check ?? null; render(); });
-  on("[data-filter]", "click", (e) => { S.filter = (e.currentTarget as HTMLElement).dataset.filter!; render(); });
+  on("#section-menu", "click", () => { S.listMenu = S.listMenu === "section" ? null : "section"; render(); });
+  on("#status-menu", "click", () => { S.listMenu = S.listMenu === "status" ? null : "status"; render(); });
+  on("#sort-menu", "click", () => { S.listMenu = S.listMenu === "sort" ? null : "sort"; render(); });
+  on("[data-section-filter]", "click", (e) => { S.sectionFilter = (e.currentTarget as HTMLElement).dataset.sectionFilter || ""; S.listMenu = null; render(); });
+  on("[data-status]", "click", (e) => { S.filter = (e.currentTarget as HTMLElement).dataset.status!; S.listMenu = null; render(); });
+  on("[data-sort]", "click", (e) => { S.sortMode = (e.currentTarget as HTMLElement).dataset.sort as any; S.listMenu = null; render(); });
+  on("[data-start-server]", "click", () => { void startServer(); });
   on("#page-search", "input", (e) => {
     const val = (e.target as HTMLInputElement).value;
     S.search = val;
@@ -1177,6 +1224,7 @@ function bind() {
   });
   on("[data-page]", "click", async (e) => { if ((e.target as HTMLElement).closest("input,button")) return; const p = S.pages.find((x) => x.path === (e.currentTarget as HTMLElement).dataset.page); if (p) await openPage(p); });
   on("#new-page", "click", createPage);
+  on("#new-page-main", "click", createPage);
   on("#save-page", "click", savePage);
   on("[data-mode]", "click", (e) => { S.editorMode = (e.currentTarget as HTMLElement).dataset.mode as any; render(); });
   on("#toggle-inspector", "click", () => { S.showInspector = !S.showInspector; render(); });
@@ -1194,12 +1242,19 @@ function bind() {
     if (res.changed) { S.pageText = res.text; toast("Front matter saved"); await loadPages(); render(); }
   });
   on("#show-backlinks", "click", async () => {
+    if (S.inspectorExtra === "backlinks") { S.inspectorExtra = null; render(); return; }
     const links = await call("backlinks_cmd", { siteId: S.siteId, path: S.selected!.path });
-    ($("#inspector-extra")!).innerHTML = links.length ? links.map((l: any) => `<div>${esc(l.from_path)}:${l.line} — ${esc(l.text)}</div>`).join("") : "No backlinks found.";
+    S.backlinkCount = links.length;
+    S.inspectorExtra = "backlinks";
+    S.inspectorExtraHtml = links.length ? links.map((l: any) => `<div class="extra-row">${esc(l.from_path)}:${l.line} — ${esc(l.text)}</div>`).join("") : `<div class="extra-row muted">0</div>`;
+    render();
   });
   on("#show-outline", "click", async () => {
+    if (S.inspectorExtra === "outline") { S.inspectorExtra = null; render(); return; }
     const hs = await call("outline_cmd", { siteId: S.siteId, path: S.selected!.path });
-    ($("#inspector-extra")!).innerHTML = hs.map((h: any) => `<div style="padding-left:${(h.level - 1) * 10}px">${esc(h.text)} (line ${h.line})</div>`).join("") || "No headings.";
+    S.inspectorExtra = "outline";
+    S.inspectorExtraHtml = hs.map((h: any) => `<div class="extra-row" style="padding-left:${(h.level - 1) * 10}px">${esc(h.text)} <span class="muted">${h.line}</span></div>`).join("") || `<div class="extra-row muted">0</div>`;
+    render();
   });
   on("#show-versions", "click", async () => { const v = await call("page_versions", { siteId: S.siteId, path: S.selected!.path }); openModal("versions", v); });
   on("[data-restore-version]", "click", async (e) => { await call("restore_version", { siteId: S.siteId, opId: (e.currentTarget as HTMLElement).dataset.restoreVersion, path: S.selected!.path }); S.modal = null; toast("Version restored"); await openPage(S.selected!); });
@@ -1402,7 +1457,6 @@ function bind() {
   on("[data-rename-media]", "click", (e) => renameMedia((e.currentTarget as HTMLElement).dataset.renameMedia!));
   on("[data-ql-media]", "click", (e) => quickLookMedia((e.currentTarget as HTMLElement).dataset.qlMedia!));
   on("[data-trash-media]", "click", (e) => trashMedia((e.currentTarget as HTMLElement).dataset.trashMedia!));
-  on("#page-sort", "change", (e) => { S.sortMode = (e.currentTarget as HTMLSelectElement).value as any; render(); });
   on(".page-check", "change", (e) => {
     const el = e.target as HTMLInputElement;
     const path = el.dataset.check!;
@@ -1414,13 +1468,13 @@ function bind() {
     const el = e.currentTarget as HTMLElement;
     const path = el.dataset.path!;
     const dir = el.dataset.movePage === "up" ? -1 : 1;
-    const list = filteredPages().map((p) => p.path);
-    const idx = list.indexOf(path);
-    const target = idx + dir;
-    if (target < 0 || target >= list.length) return;
-    [list[idx], list[target]] = [list[target], list[idx]];
     const page = S.pages.find((p) => p.path === path);
     const section = page?.section ?? "";
+    const list = sectionPaths(section);
+    const idx = list.indexOf(path);
+    const target = idx + dir;
+    if (idx < 0 || target < 0 || target >= list.length) return;
+    [list[idx], list[target]] = [list[target], list[idx]];
     await call("custom_order_cmd", { siteId: S.siteId, section, ordered: list });
     await loadPages();
     if (S.selected) { const p = S.pages.find((x) => x.path === S.selected!.path); if (p) S.selected = p; }
@@ -1820,7 +1874,7 @@ function onKey(e: KeyboardEvent) {
     else ($("#page-search") as HTMLInputElement)?.focus();
   }
   else if (meta && e.key === "\\") { e.preventDefault(); ($("#rail-toggle") as HTMLElement | null)?.click(); }
-  else if (e.key === "Escape" && (S.addMenu || S.pubMenu)) { S.addMenu = false; S.pubMenu = false; render(); }
+  else if (e.key === "Escape" && (S.addMenu || S.pubMenu || S.listMenu)) { S.addMenu = false; S.pubMenu = false; S.listMenu = null; render(); }
   else if (e.key === "Escape" && S.modal) closeModal();
 }
 
