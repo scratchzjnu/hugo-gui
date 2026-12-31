@@ -289,3 +289,28 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 .action-row { height: 28px; text-align: left; background: transparent; border: none; border-radius: 6px; padding: 0 8px; font-size: 12px; color: var(--text); }
 .action-row:hover { background: var(--bg); }
 .action-row.danger { color: var(--red); }
+
+/* media pane (UI-SPEC 05) */
+.media-pane { flex: 1; display: flex; min-width: 0; min-height: 0; background: var(--panel); }
+.media-main { flex: 1; display: flex; flex-direction: column; min-width: 0; padding: 16px 24px 0; gap: 12px; }
+.media-head { display: flex; align-items: center; gap: 8px; }
+.media-head h2 { margin: 0; font-size: 18px; font-weight: 600; }
+.media-head .spacer { flex: 1; }
+.media-head .search { width: 200px; height: 30px; background: var(--bg); border: 1px solid var(--border); border-radius: 7px; padding: 0 8px; font-size: 12px; }
+.media-filters { padding-bottom: 2px; }
+.media-scroll { flex: 1; overflow: auto; padding-bottom: 16px; }
+.media-pane .media-grid { display: grid; grid-template-columns: repeat(auto-fill, 140px); gap: 16px 14px; }
+.media-pane .media-card { width: 140px; height: 140px; border: none; border-radius: 0; padding: 0; gap: 2px; display: flex; flex-direction: column; cursor: pointer; }
+.media-pane .media-card .thumb { height: 96px; border-radius: 8px; background: #efeae2; font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: .04em; flex: none; }
+.media-pane .media-card .m-name { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.media-pane .media-card .m-meta { font-size: 11px; color: var(--muted); }
+.media-pane .media-card.active { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 9px; }
+.media-detail { width: 276px; min-width: 276px; border-left: 1px solid var(--border); padding: 16px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+.md-preview { height: 160px; border-radius: 8px; background: #efeae2; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px; font-weight: 600; flex: none; }
+.md-name { font-size: 13px; font-weight: 600; word-break: break-all; }
+.md-prop { font-size: 11px; color: var(--muted); }
+.md-usage { display: flex; flex-direction: column; gap: 4px; }
+.usage-link { background: none; border: none; padding: 0; text-align: left; font-size: 12px; color: var(--accent-ink); }
+.md-actions { display: flex; gap: 6px; margin-top: 4px; }
+.md-actions .btn { flex: 1; }
+.md-trash { align-self: flex-start; margin-top: auto; }

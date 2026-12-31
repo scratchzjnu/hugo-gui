@@ -75,6 +75,11 @@ const S = {
   crashReport: null as string | null,
   updateInfo: null as any,
   selectedMedia: null as any,
+  mediaSearch: "",
+  mediaKind: "all" as "all" | "image" | "video" | "doc",
+  mediaAlbum: "",
+  albumMenu: false,
+  mediaUsage: [] as string[],
   showFind: false,
   findQuery: "",
   replaceQuery: "",
@@ -397,10 +402,11 @@ async function renameMedia(from: string) {
   await loadMedia(); render();
 }
 function moveMediaSelection(delta: number) {
-  if (!S.media.length) return;
-  const idx = S.media.findIndex((m: any) => m.path === S.selectedMedia?.path);
-  const next = idx < 0 ? 0 : Math.min(S.media.length - 1, Math.max(0, idx + delta));
-  S.selectedMedia = S.media[next]; render();
+  const list = filteredMedia();
+  if (!list.length) return;
+  const idx = list.findIndex((m: any) => m.path === S.selectedMedia?.path);
+  const next = idx < 0 ? 0 : Math.min(list.length - 1, Math.max(0, idx + delta));
+  void selectMedia(list[next].path);
 }
 
 // ---------- config ----------
@@ -663,6 +669,7 @@ function renderListColumn(): string {
     ];
     return `<div class="subnav">${groups.map(([title, items]) => `<div class="nav-group">${esc(title)}</div>` + items.map(([key, label]) => `<button class="nav-row ${S.section === key ? "active" : ""}" data-section="${key}">${label}</button>`).join("")).join("")}</div>`;
   }
+  if (S.tab === "media") return renderMediaPane();
   let html = `<div class="col-list">`;
   if (S.tab === "pages") {
     const sections = Array.from(new Set(S.pages.map((p) => p.section || ""))).sort();
@@ -712,25 +719,123 @@ function renderListColumn(): string {
       }
     }
     html += `</div>`;
-  } else if (S.tab === "media") {
-    html += `<div class="list-header"><button class="btn small" id="new-album">＋ New Album</button> <button class="btn small" id="refresh-media">Refresh</button></div><div class="media-area"><div class="media-grid">`;
-    for (const m of S.media) {
-      const act = S.selectedMedia?.path === m.path ? "active" : "";
-      html += `<div class="media-card ${act}" data-media="${esc(m.path)}"><div class="thumb">${m.is_image ? "🖼" : "📄"}</div><b>${esc(m.name)}</b><span class="small">${esc(m.album)} · ${(m.size / 1024).toFixed(0)} KB</span>
-        <button class="btn small" data-ql-media="${esc(m.path)}">Quick Look</button>
-        <button class="btn small" data-rename-media="${esc(m.path)}">Rename</button>
-        <button class="btn small danger" data-trash-media="${esc(m.path)}">Trash</button></div>`;
-    }
-    html += `</div><div class="small" style="padding:8px 2px">Arrow keys move · Space Quick Look · Return rename · ⌘⌫ move to Trash</div></div>`;
   }
   html += `</div>`;
   return html;
 }
 
+const VIDEO_EXT = ["mp4", "mov", "webm", "m4v", "mkv", "avi", "ogv"];
+function fmtSize(bytes: number): string {
+  const n = Number(bytes) || 0;
+  if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1).replace(/\.0$/, "")} MB`;
+  return `${Math.max(1, Math.round(n / 1024))} KB`;
+}
+const extOf = (name: string) => (String(name).split(".").pop() ?? "").toUpperCase();
+function filteredMedia(): any[] {
+  const q = S.mediaSearch.trim().toLowerCase();
+  return S.media.filter((m: any) => {
+    if (S.mediaAlbum && m.album !== S.mediaAlbum) return false;
+    if (S.mediaKind !== "all") {
+      const ext = String(m.name).split(".").pop()?.toLowerCase() ?? "";
+      if (S.mediaKind === "image" && !m.is_image) return false;
+      if (S.mediaKind === "video" && !VIDEO_EXT.includes(ext)) return false;
+      if (S.mediaKind === "doc" && (m.is_image || VIDEO_EXT.includes(ext))) return false;
+    }
+    if (q && !`${m.name} ${m.album} ${m.path}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+}
+function renderMediaPane(): string {
+  const albums = Array.from(new Set(S.media.map((m: any) => m.album).filter(Boolean))) as string[];
+  const albumMenu = S.albumMenu ? `<div class="menu list-menu">
+      <button data-album="" class="${S.mediaAlbum === "" ? "on" : ""}">All albums</button>
+      <div class="menu-sep"></div>
+      ${albums.map((a) => `<button data-album="${esc(a)}" class="${S.mediaAlbum === a ? "on" : ""}">${esc(a)}</button>`).join("")}
+    </div>` : "";
+  const list = filteredMedia();
+  let html = `<div class="media-pane"><div class="media-main">
+    <div class="media-head">
+      <h2>Media</h2><span class="spacer"></span>
+      <input class="search" id="media-search" placeholder="⌕ Search media" value="${esc(S.mediaSearch)}" />
+      <button class="btn soft" id="add-media">＋ Add files</button>
+      <button class="btn" id="new-album">New album</button>
+    </div>
+    <div class="filter-row media-filters">
+      <span class="menu-wrap"><button class="pill-btn ${S.mediaAlbum ? "on" : ""}" id="album-menu">${esc(S.mediaAlbum || "All albums")} ▾</button>${albumMenu}</span>
+      <button class="pill-btn ${S.mediaKind === "image" ? "on" : ""}" data-media-kind="image">Images</button>
+      <button class="pill-btn ${S.mediaKind === "video" ? "on" : ""}" data-media-kind="video">Video</button>
+      <button class="pill-btn ${S.mediaKind === "doc" ? "on" : ""}" data-media-kind="doc">Documents</button>
+    </div>
+    <div class="media-scroll"><div class="media-grid">`;
+  for (const m of list) {
+    const act = S.selectedMedia?.path === m.path ? "active" : "";
+    html += `<div class="media-card ${act}" data-media="${esc(m.path)}">
+      <div class="thumb">${esc(extOf(m.name))}</div>
+      <div class="m-name">${esc(m.name)}</div>
+      <div class="m-meta">${fmtSize(m.size)}</div>
+    </div>`;
+  }
+  html += `</div></div></div>`;
+  const sm = S.selectedMedia;
+  if (sm) {
+    const used = S.mediaUsage.length
+      ? S.mediaUsage.map((p) => { const title = S.pages.find((pg) => pg.path === p)?.title ?? p; return `<button class="usage-link" data-open-page="${esc(p)}">${esc(title)}</button>`; }).join("")
+      : `<span class="muted">—</span>`;
+    html += `<div class="media-detail">
+      <div class="md-preview">${esc(extOf(sm.name))}</div>
+      <div class="md-name">${esc(sm.name)}</div>
+      <div class="md-prop">${esc(sm.album)} · ${esc(extOf(sm.name))}</div>
+      <div class="md-prop">${fmtSize(sm.size)}</div>
+      <div class="hr"></div>
+      <div class="overline">USED BY</div>
+      <div class="md-usage">${used}</div>
+      <div class="md-actions">
+        <button class="btn small" id="md-quicklook">Quick Look</button>
+        <button class="btn small" id="md-rename">Rename</button>
+        <button class="btn small ghost" id="md-move">Move…</button>
+      </div>
+      <button class="btn danger small md-trash" id="md-trash">Move to Trash…</button>
+    </div>`;
+  }
+  html += `</div>`;
+  return html;
+}
+async function selectMedia(path: string) {
+  S.selectedMedia = S.media.find((m: any) => m.path === path) ?? null;
+  S.mediaUsage = [];
+  render();
+  if (!S.selectedMedia || !S.siteId) return;
+  const used = await call("media_usage", { siteId: S.siteId, path }).catch(() => []);
+  if (S.selectedMedia?.path === path) { S.mediaUsage = Array.isArray(used) ? used : []; render(); }
+}
+async function addMediaFiles() {
+  if (!S.siteId) return;
+  const raw = prompt("Add files — absolute path(s), one per line", "");
+  if (!raw) return;
+  const dir = "static/media";
+  let added = 0;
+  for (const src of raw.split("\n").map((x) => x.trim()).filter(Boolean)) {
+    try { await call("add_media_cmd", { siteId: S.siteId, source: src, relDir: dir }); added++; } catch { /* toast shown */ }
+  }
+  await loadMedia();
+  if (added) toast(`Added ${added} file(s)`);
+  render();
+}
+async function moveMedia(from: string, destDir: string) {
+  if (!S.siteId) return;
+  const dest = destDir.trim().replace(/^\/+|\/+$/g, "");
+  if (!dest) return;
+  const moved = await call("move_media", { siteId: S.siteId, from, destDir: dest });
+  await loadMedia();
+  S.selectedMedia = S.media.find((m: any) => m.path === moved) ?? null;
+  if (S.selectedMedia) { S.mediaUsage = await call("media_usage", { siteId: S.siteId, path: S.selectedMedia.path }).catch(() => []); }
+  render();
+}
+
 function renderMainColumn(): string {
   if (!curSite()) return `<div class="col-main"></div>`;
   if (S.tab === "site") return `<div class="col-main"><div class="site-pane">${S.section === "check" ? renderCheckView() : renderSiteSection()}</div></div>`;
-  if (S.tab !== "pages") return `<div class="col-main"></div>`;
+  if (S.tab !== "pages") return "";
   if (!S.selected) return `<div class="col-main"><div class="empty-state"><button class="btn soft" id="new-page-main">＋ New page</button></div></div>`;
   const p = S.selected;
   const st = serverState(S.siteId);
@@ -1451,12 +1556,33 @@ function bind() {
   on("[data-log-filter]", "click", async (e) => { S.logsErrorsOnly = (e.currentTarget as HTMLElement).dataset.logFilter === "errors"; await refreshLogs(); renderLogDrawer(); });
   on("#clear-logs", "click", async () => { await call("clear_logs"); await refreshLogs(); renderLogDrawer(); });
   on("#export-logs", "click", async () => { const text = await call("export_logs", { errorsOnly: S.logsErrorsOnly }); await navigator.clipboard?.writeText(text); toast("Log copied"); });
-  on("#refresh-media", "click", async () => { await loadMedia(); render(); });
+  on("#media-search", "input", (e) => {
+    const val = (e.target as HTMLInputElement).value;
+    S.mediaSearch = val;
+    render();
+    const input = $("#media-search") as HTMLInputElement | null;
+    if (input) { input.focus(); input.setSelectionRange(val.length, val.length); }
+  });
+  on("#add-media", "click", () => { void addMediaFiles(); });
+  on("#album-menu", "click", () => { S.albumMenu = !S.albumMenu; render(); });
+  on("[data-album]", "click", (e) => { S.mediaAlbum = (e.currentTarget as HTMLElement).dataset.album || ""; S.albumMenu = false; render(); });
+  on("[data-media-kind]", "click", (e) => { S.mediaKind = (e.currentTarget as HTMLElement).dataset.mediaKind as any; render(); });
+  on("#md-quicklook", "click", () => S.selectedMedia && quickLookMedia(S.selectedMedia.path));
+  on("#md-rename", "click", () => S.selectedMedia && renameMedia(S.selectedMedia.path));
+  on("#md-trash", "click", () => S.selectedMedia && trashMedia(S.selectedMedia.path));
+  on("#md-move", "click", () => {
+    const sm = S.selectedMedia; if (!sm) return;
+    const cur = sm.path.split("/").slice(0, -1).join("/");
+    const dest = prompt("Move to folder (relative to site root)", cur);
+    if (dest !== null) void moveMedia(sm.path, dest);
+  });
+  on("[data-open-page]", "click", (e) => {
+    const path = (e.currentTarget as HTMLElement).dataset.openPage!;
+    const pg = S.pages.find((x) => x.path === path);
+    if (pg) { S.tab = "pages"; void openPage(pg); }
+  });
   on("#new-album", "click", async () => { const name = prompt("Album name"); if (!name) return; const rel = await call("new_album_cmd", { siteId: S.siteId, name }); toast(`Album created: ${rel}`); await loadPages(); await loadMedia(); render(); });
-  on("[data-media]", "click", (e) => { if ((e.target as HTMLElement).closest("button")) return; const p = (e.currentTarget as HTMLElement).dataset.media!; S.selectedMedia = S.media.find((m: any) => m.path === p) ?? null; render(); });
-  on("[data-rename-media]", "click", (e) => renameMedia((e.currentTarget as HTMLElement).dataset.renameMedia!));
-  on("[data-ql-media]", "click", (e) => quickLookMedia((e.currentTarget as HTMLElement).dataset.qlMedia!));
-  on("[data-trash-media]", "click", (e) => trashMedia((e.currentTarget as HTMLElement).dataset.trashMedia!));
+  on("[data-media]", "click", (e) => { if ((e.target as HTMLElement).closest("button")) return; void selectMedia((e.currentTarget as HTMLElement).dataset.media!); });
   on(".page-check", "change", (e) => {
     const el = e.target as HTMLInputElement;
     const path = el.dataset.check!;
@@ -1874,7 +2000,7 @@ function onKey(e: KeyboardEvent) {
     else ($("#page-search") as HTMLInputElement)?.focus();
   }
   else if (meta && e.key === "\\") { e.preventDefault(); ($("#rail-toggle") as HTMLElement | null)?.click(); }
-  else if (e.key === "Escape" && (S.addMenu || S.pubMenu || S.listMenu)) { S.addMenu = false; S.pubMenu = false; S.listMenu = null; render(); }
+  else if (e.key === "Escape" && (S.addMenu || S.pubMenu || S.listMenu || S.albumMenu)) { S.addMenu = false; S.pubMenu = false; S.listMenu = null; S.albumMenu = false; render(); }
   else if (e.key === "Escape" && S.modal) closeModal();
 }
 

@@ -77,6 +77,7 @@ pub fn run() {
             commands::rename_media_cmd,
             commands::trash_media,
             commands::move_media,
+            commands::media_usage,
             commands::get_config,
             commands::preview_config,
             commands::save_config_cmd,

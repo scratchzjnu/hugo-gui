@@ -486,6 +486,13 @@ pub fn trash_media(state: St<'_>, site_id: String, path: String) -> Result<Vec<S
     Ok(users)
 }
 
+/// Pages that reference a media file (USED BY in the media detail panel).
+#[tauri::command]
+pub fn media_usage(state: St<'_>, site_id: String, path: String) -> Result<Vec<String>, String> {
+    let root = state.site_root(&site_id).ok_or("site not found")?;
+    media::pages_using_media(&root, &path).map_err(err)
+}
+
 #[tauri::command]
 pub fn move_media(state: St<'_>, site_id: String, from: String, dest_dir: String) -> Result<String, String> {
     let root = state.site_root(&site_id).ok_or("site not found")?;
