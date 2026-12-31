@@ -16,7 +16,11 @@ const S = {
   sites: [] as SiteEntry[],
   siteId: null as string | null,
   tab: "pages" as "pages" | "media" | "site",
-  section: "server" as string,
+  section: "config" as string,
+  railCollapsed: false,
+  addMenu: false,
+  pubMenu: false,
+  siteSearch: "",
   pages: [] as Page[],
   filter: "all",
   search: "",
@@ -105,6 +109,7 @@ async function boot() {
   await refreshHugo();
   await refreshGit();
   S.settings = await call("get_settings");
+  S.railCollapsed = !!(S.settings as any)?.rail_collapsed;
   const opened: any = await call("on_app_open").catch(() => null);
   call("run_pending_url_actions").then((msgs: any) => { if (Array.isArray(msgs) && msgs.length) toast(msgs.join(" · ")); }).catch(() => null);
   await refreshSites();
@@ -253,7 +258,7 @@ async function refreshServerStates() { for (const s of S.sites) await refreshSer
 
 async function selectSite(id: string) {
   S.siteId = id;
-  S.selected = null; S.pageText = ""; S.pageDirty = false; S.tab = "pages"; S.section = "server";
+  S.selected = null; S.pageText = ""; S.pageDirty = false; S.tab = "pages"; S.section = "config";
   S.siteSettings = await call("get_site_settings", { siteId: id });
   S.targets = await call("get_publish_targets", { siteId: id });
   S.sourceStatus = await call("source_push_status", { siteId: id }).catch(() => null);
@@ -517,7 +522,7 @@ async function diagnoseAddSiteDir(path: string) {
 function render() {
   const app = $("#app")!;
   app.innerHTML = `
-    <div class="app">
+    <div class="app ${S.railCollapsed ? "rail-collapsed" : ""}">
       ${renderSidebar()}
       <div class="main">
         ${renderToolbar()}
@@ -526,6 +531,7 @@ function render() {
           ${renderMainColumn()}
         </div>
         ${S.showLog ? renderLogDrawerHtml() : ""}
+        ${renderStatusBar()}
       </div>
     </div>
     ${S.modal ? renderModal() : ""}
@@ -535,62 +541,109 @@ function render() {
   if (S.tab === "pages" && S.selected) attachEditorKeys();
 }
 
+const WS_TABS: [string, string][] = [["Content", "pages"], ["Media", "media"], ["Site", "site"]];
+
+function renderStatusBar(): string {
+  const rec = curSite();
+  const r = S.check;
+  const errors = r ? (r.findings ?? []).filter((f: any) => String(f.severity).toLowerCase() === "error").length : 0;
+  const branch = S.sourceStatus?.resolved_branch || S.sourceStatus?.settings?.branch || "";
+  const sp = S.sourceStatus?.settings;
+  const repoLine = rec ? (branch || sp?.repo || "main") : "";
+  return `<div class="statusbar">
+    ${rec ? `<button class="status-item" id="status-source" title="${esc(S.sourceStatus?.resolved_repo ?? "Source settings")}">⎇ ${esc(repoLine)}</button>` : `<span></span>`}
+    <span class="spacer"></span>
+    ${errors ? `<button class="status-item err" id="status-issues">✕ ${errors} errors</button>` : ""}
+    <button class="status-item ${S.showLog ? "on" : ""}" id="toggle-log">Log</button>
+  </div>`;
+}
+
 function renderSidebar(): string {
-  const sites = S.sites.filter((s) => !s.record.archived);
+  if (S.railCollapsed) return "";
+  const q = S.siteSearch.trim().toLowerCase();
+  const sites = S.sites.filter((s) => !s.record.archived && (!q || s.record.name.toLowerCase().includes(q)));
   const groups: Record<string, SiteEntry[]> = {};
   for (const s of sites) { const g = s.record.pinned ? "Pinned" : (s.record.group || "Sites"); (groups[g] ||= []).push(s); }
-  let html = `<div class="sidebar"><div class="brand" data-tauri-drag-region="deep"><span class="dot-logo"></span>HugoKit RS</div>
-    <input class="search" id="site-search" placeholder="Find a site" />
+  let html = `<div class="rail">
+    <div class="rail-head" data-tauri-drag-region="deep"><span class="dot-logo"></span><span class="brand-name">HugoKit</span>
+      <button class="rail-toggle" id="rail-toggle" title="Hide sidebar ⌘\\">‹</button></div>
+    <input class="search" id="site-search" placeholder="⌕  Search sites" value="${esc(S.siteSearch)}" />
     <div class="site-list">`;
   for (const g of Object.keys(groups)) {
-    html += `<div class="small" style="padding:6px 8px 2px;text-transform:uppercase;font-size:10px">${esc(g)}</div>`;
+    html += `<div class="rail-group">${esc(g)}</div>`;
     for (const s of groups[g]) {
       const st = serverState(s.record.id);
       html += `<div class="site-row ${s.record.id === S.siteId ? "active" : ""}" data-site="${s.record.id}">
-        <button class="site-dot ${isRunning(st) ? "running" : ""}" data-site-toggle="${s.record.id}" title="Start/Stop server"></button>
+        <span class="site-dot ${isRunning(st) ? "running" : ""}" title="${isRunning(st) ? "Running" : "Stopped"}"></span>
         <span class="name">${esc(s.record.emoji ?? "")} ${esc(s.record.name)}</span>
-        ${s.record.pinned ? '<span class="small">📌</span>' : ""}
         <button class="site-menu-btn" data-site-menu="${s.record.id}" title="Site actions">⋯</button>
       </div>`;
     }
   }
-  if (!sites.length) html += `<div class="empty">No sites yet.<br/>Add a Hugo site folder to begin.</div>`;
-  html += `</div><button class="add-btn" id="add-site">＋ Add Site (⌘O)</button>
-    <button class="add-btn" id="new-site">✧ New Site (⇧⌘N)</button>
-    <button class="add-btn" id="open-settings">⚙ Settings (⌘,)</button></div>`;
+  if (!S.sites.filter((x) => !x.record.archived).length) html += `<div class="empty">No sites yet.</div>`;
+  const addMenu = S.addMenu ? `<div class="menu rail-menu">
+      <button data-add-kind="existing">Existing folder…</button>
+      <button data-add-kind="new">New site…</button>
+      <button data-add-kind="git">From Git…</button>
+      <button data-add-kind="watch">Watch folder…</button>
+    </div>` : "";
+  html += `</div>
+    <div class="rail-foot">
+      <div class="add-wrap"><button class="add-site-btn" id="add-site-menu">＋  Add site ▾</button>${addMenu}</div>
+      <div class="rail-links"><button class="rail-link" id="open-settings">⚙  Settings</button><button class="rail-link" id="open-reference">?  Reference</button></div>
+    </div></div>`;
   return html;
 }
 
 function renderToolbar(): string {
   const rec = curSite();
-  // The overlay title bar leaves the whole window to the webview, so the drag region has to be
-  // declared in HTML: toolbar background drags the window, buttons/links stay clickable (#1).
-  if (!rec) return `<div class="toolbar" data-tauri-drag-region="deep"><span class="small">No site selected</span><span class="spacer"></span><button id="open-settings">Settings</button></div>`;
+  // titleBarStyle Overlay: the webview fills the window, so the drag region is declared in HTML (#1).
+  const expand = S.railCollapsed ? `<button class="rail-toggle" id="rail-toggle" title="Show sidebar ⌘\\">›</button>` : "";
+  const wsTabs = `<div class="ws-tabs">${WS_TABS.map(([label, key]) => `<button class="ws-tab ${S.tab === key ? "active" : ""}" data-tab="${key}">${label}</button>`).join("")}</div>`;
+  if (!rec) return `<div class="topbar" data-tauri-drag-region="deep">${expand}${wsTabs}<span class="spacer"></span><span class="small">No site selected</span></div>`;
   const st = serverState(rec.id);
   const running = isRunning(st);
-  const errs = S.logs.filter((l) => l.level === "Error").length;
-  const target = S.targets[0];
-  return `<div class="toolbar" data-tauri-drag-region="deep">
-    <button id="start-server" class="${running ? "" : "primary"}" ${running ? "disabled" : ""}>▶ Start</button>
-    <button id="stop-server" ${running ? "" : "disabled"}>■ Stop</button>
-    <span class="server-pill">${running ? `<span style="color:var(--green)">●</span> <a href="#" id="open-browser">${esc(urlOf(st))}</a>` : "Stopped"} ${errs ? `· <span style="color:var(--red)">${errs} errors</span>` : ""}</span>
+  const svc = running
+    ? `<span class="svc"><a href="#" class="svc-addr" id="open-browser" title="Open in Browser">● ${esc(urlOf(st))} ↗</a><button class="icon-btn" id="restart-server" title="Restart">↻</button><button class="icon-btn" id="stop-server" title="Stop">■</button></span>`
+    : `<button class="btn" id="start-server">▶ Start</button>`;
+  const r = S.check;
+  let chip = `<button class="status-chip" id="open-check">Check</button>`;
+  if (r) {
+    const errs = (r.findings ?? []).filter((f: any) => String(f.severity).toLowerCase() === "error").length;
+    const warns = (r.findings ?? []).filter((f: any) => String(f.severity).toLowerCase() === "warning").length;
+    if (errs) chip = `<button class="status-chip red" id="open-check">✕ ${errs} ${errs === 1 ? "error" : "errors"}</button>`;
+    else if (warns) chip = `<button class="status-chip amber" id="open-check">! ${warns} ${warns === 1 ? "issue" : "issues"}</button>`;
+    else chip = `<button class="status-chip green" id="open-check">✓ Ready</button>`;
+  }
+  const active = S.targets.filter((t) => !t.paused);
+  const pubMenu = S.pubMenu ? `<div class="menu pub-menu">
+      <button data-pub-all ${active.length ? "" : "disabled"}>All destinations (${active.length})</button>
+      ${active.length ? `<div class="menu-sep"></div>` + active.map((t) => `<button data-pub-target="${esc(t.id)}">${esc(t.name || t.id)}<span class="menu-sub">${esc(targetKindSummary(t))}</span></button>`).join("") : ""}
+      <div class="menu-sep"></div>
+      <button id="pub-manage">Manage destinations…</button>
+    </div>` : "";
+  return `<div class="topbar" data-tauri-drag-region="deep">
+    ${expand}${wsTabs}
     <span class="spacer"></span>
-    ${S.hugo && !S.hugo.found ? `<button id="install-hugo" class="primary">Install Hugo…</button>` : ""}
-    <button id="toggle-log">Log (${S.logs.length})</button>
-    <button id="open-check">Check</button>
-    <button id="open-template-preview">Templates</button>
-    <button id="open-reference">Reference</button>
-    <button id="publish-btn" class="primary">Publish${target ? " to " + esc(target.name) : ""}</button>
+    <div class="topbar-right">
+      ${S.hugo && !S.hugo.found ? `<button id="install-hugo" class="btn primary">Install Hugo…</button>` : ""}
+      ${svc}${chip}
+      <span class="pub-wrap"><button id="publish-btn" class="btn primary">Publish ▾</button>${pubMenu}</span>
+    </div>
   </div>`;
 }
 
 function renderListColumn(): string {
   if (!curSite()) return `<div class="col-list"></div>`;
-  let html = `<div class="col-list"><div class="tabs">
-    <button class="${S.tab === "pages" ? "active" : ""}" data-tab="pages">Pages</button>
-    <button class="${S.tab === "media" ? "active" : ""}" data-tab="media">Media</button>
-    <button class="${S.tab === "site" ? "active" : ""}" data-tab="site">Site</button>
-  </div>`;
+  if (S.tab === "site") {
+    const groups: [string, [string, string][]][] = [
+      ["Site", [["config", "Config"], ["theme", "Appearance"], ["server", "Server"]]],
+      ["Publish", [["check", "Check"], ["publishing", "Publishing"]]],
+      ["Data", [["history", "History"]]],
+    ];
+    return `<div class="subnav">${groups.map(([title, items]) => `<div class="nav-group">${esc(title)}</div>` + items.map(([key, label]) => `<button class="nav-row ${S.section === key ? "active" : ""}" data-section="${key}">${label}</button>`).join("")).join("")}</div>`;
+  }
+  let html = `<div class="col-list">`;
   if (S.tab === "pages") {
     const drafts = S.pages.filter((p) => p.draft).length;
     const sections = Array.from(new Set(S.pages.map((p) => p.section).filter(Boolean)));
@@ -636,10 +689,6 @@ function renderListColumn(): string {
     }
     if (!S.media.length) html += `<div class="empty">No media yet. Use Add Media for a new album, or drop files in Finder.</div>`;
     html += `</div><div class="small" style="padding:8px 2px">Arrow keys move · Space Quick Look · Return rename · ⌘⌫ move to Trash</div></div>`;
-  } else {
-    const sections = ["server", "config", "publishing", "theme", "check", "history", "general"];
-    html += `<div class="section-tabs">${sections.map((s) => `<button class="${S.section === s ? "active" : ""}" data-section="${s}">${s[0].toUpperCase() + s.slice(1)}</button>`).join("")}</div>
-      <div class="site-pane">${renderSiteSection()}</div>`;
   }
   html += `</div>`;
   return html;
@@ -647,10 +696,8 @@ function renderListColumn(): string {
 
 function renderMainColumn(): string {
   if (!curSite()) return `<div class="col-main"><div class="empty">Open or create a Hugo site to get started.</div></div>`;
-  if (S.tab !== "pages") {
-    if (S.tab === "site" && S.section === "check") return `<div class="col-main"><div class="site-pane">${renderCheckView()}</div></div>`;
-    return `<div class="col-main"><div class="empty">${S.tab === "media" ? "Media library — choose a file on the left to preview." : "Choose a section on the left."}</div></div>`;
-  }
+  if (S.tab === "site") return `<div class="col-main"><div class="site-pane">${S.section === "check" ? renderCheckView() : renderSiteSection()}</div></div>`;
+  if (S.tab !== "pages") return `<div class="col-main"></div>`;
   if (!S.selected) return `<div class="col-main"><div class="empty">Select a page, or press ⌘N to write a new one.</div></div>`;
   const p = S.selected;
   const st = serverState(S.siteId);
@@ -1210,7 +1257,32 @@ function bind() {
   on("#open-check", "click", async () => { S.tab = "site"; S.section = "check"; S.check = null; render(); await runCheck(true); });
   on("#open-template-preview", "click", async () => { S.tab = "site"; S.section = "theme"; await loadThemes(); render(); });
   on("#open-reference", "click", async () => { S.reference = await call("reference_search", { query: S.referenceQuery }); openModal("reference"); });
-  on("#publish-btn", "click", () => { S.lastPublish = null; S.publishView = null; openModal("publish"); });
+  on("#publish-btn", "click", () => { S.pubMenu = !S.pubMenu; S.addMenu = false; render(); });
+  on("[data-pub-all]", "click", () => { S.pubMenu = false; render(); void startPublish(publishTargetIds()); });
+  on("[data-pub-target]", "click", (e) => { S.pubMenu = false; render(); void startPublish([(e.currentTarget as HTMLElement).dataset.pubTarget!]); });
+  on("#pub-manage", "click", async () => { S.pubMenu = false; S.tab = "site"; S.section = "publishing"; await loadSectionData(); render(); });
+  on("#rail-toggle", "click", () => {
+    S.railCollapsed = !S.railCollapsed;
+    S.addMenu = false;
+    if (S.settings) { S.settings.rail_collapsed = S.railCollapsed; call("update_settings", { settings: S.settings }).catch(() => null); }
+    render();
+  });
+  on("#site-search", "input", (e) => {
+    const val = (e.target as HTMLInputElement).value;
+    S.siteSearch = val;
+    render();
+    const input = $("#site-search") as HTMLInputElement | null;
+    if (input) { input.focus(); input.setSelectionRange(val.length, val.length); }
+  });
+  on("#add-site-menu", "click", () => { S.addMenu = !S.addMenu; S.pubMenu = false; render(); });
+  on("[data-add-kind]", "click", (e) => {
+    const kind = (e.currentTarget as HTMLElement).dataset.addKind!;
+    S.addMenu = false;
+    render();
+    if (kind === "new") openModal("new-site"); else openModal("add-site", { focus: kind });
+  });
+  on("#status-source", "click", async () => { S.tab = "site"; S.section = "publishing"; await loadSectionData(); render(); });
+  on("#status-issues", "click", async () => { S.tab = "site"; S.section = "check"; render(); });
   on("[data-close-modal]", "click", (e) => { if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.closeModal) closeModal(); });
   on("#save-settings", "click", async () => {
     const s = S.settings;
@@ -1750,6 +1822,8 @@ function onKey(e: KeyboardEvent) {
     if (S.selected) { S.showFind = true; render(); ($("#find-input") as HTMLInputElement)?.focus(); }
     else ($("#page-search") as HTMLInputElement)?.focus();
   }
+  else if (meta && e.key === "\\") { e.preventDefault(); ($("#rail-toggle") as HTMLElement | null)?.click(); }
+  else if (e.key === "Escape" && (S.addMenu || S.pubMenu)) { S.addMenu = false; S.pubMenu = false; render(); }
   else if (e.key === "Escape" && S.modal) closeModal();
 }
 

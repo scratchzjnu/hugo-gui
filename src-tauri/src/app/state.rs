@@ -40,6 +40,9 @@ pub struct AppSettings {
     /// to registered apps, so a shipped build carries no id; the user pastes theirs in Settings.
     #[serde(default)]
     pub github_client_id: Option<String>,
+    /// Left rail collapsed (ADR/UI-SPEC §02): low-frequency navigation, writing/publishing come first.
+    #[serde(default)]
+    pub rail_collapsed: bool,
 }
 
 impl Default for AppSettings {
@@ -51,6 +54,7 @@ impl Default for AppSettings {
             appearance: "flat".into(),
             notifications: NotificationSettings::default(),
             github_client_id: None,
+            rail_collapsed: false,
         }
     }
 }

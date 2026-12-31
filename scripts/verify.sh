@@ -22,11 +22,11 @@ check $? "CSP + ATS allow local preview iframes"
 step "1c2/5 overlay title bar drag regions"   # GitHub issue #1
 # titleBarStyle Overlay leaves the whole window to the webview: without data-tauri-drag-region
 # nothing drags, and without the start-dragging capability the injected drag script is refused.
-grep -q 'class="toolbar" data-tauri-drag-region="deep"' "$ROOT/ui/src/main.ts" \
-  && grep -q 'class="brand" data-tauri-drag-region="deep"' "$ROOT/ui/src/main.ts" \
+grep -q 'class="topbar" data-tauri-drag-region="deep"' "$ROOT/ui/src/main.ts" \
+  && grep -q 'class="rail-head" data-tauri-drag-region="deep"' "$ROOT/ui/src/main.ts" \
   && grep -q '"core:window:allow-start-dragging"' "$ROOT/src-tauri/capabilities/default.json" \
   && grep -q '"titleBarStyle": "Overlay"' "$ROOT/src-tauri/tauri.conf.json"
-check $? "toolbar + brand are drag regions, start-dragging permitted under the overlay title bar"
+check $? "top bar + rail header are drag regions, start-dragging permitted under the overlay title bar"
 
 step "1c/5 skill setup (setup-matt-pocock-skills: local-markdown issue tracker)"
 # Repo config written by the setup-matt-pocock-skills skill: AGENTS.md block, docs/agents/*,
@@ -177,7 +177,7 @@ step "3k/5 design deliverables: IA + UI spec + 16-page drawio prototype + handof
   && grep -q 'name="16 Navigation map"' "$ROOT/docs/design/prototype/hugokit-rs-ui-prototype.drawio" \
   && [ "$(ls "$ROOT/docs/design/prototype/renders"/*.jpg 2>/dev/null | wc -l | tr -d ' ')" = "16" ] \
   && [ -f "$ROOT/docs/adr/0008-ui-information-architecture-and-prototype-first.md" ] \
-  && grep -q 'Status: ready-for-agent' "$ROOT/.scratch/hugokit-replica/issues/35-ui-ia-redesign-implementation.md" \
+  && grep -qE 'Status: (ready-for-agent|in-progress)' "$ROOT/.scratch/hugokit-replica/issues/35-ui-ia-redesign-implementation.md" \
   && grep -q 'L19' "$ROOT/docs/QUALITY-GATES.md" \
   && ! grep -q 'ftp-manifest-\*.json' "$ROOT/GLOSSARY.md" \
   && ! grep -q '存放快照与本地设置' "$ROOT/GLOSSARY.md" \

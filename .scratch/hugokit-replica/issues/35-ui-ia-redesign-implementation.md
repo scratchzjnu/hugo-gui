@@ -1,6 +1,6 @@
 # 35: 界面重设计落地——三工作区骨架、入口收敛与文案清扫
 
-Status: ready-for-agent
+Status: in-progress
 Owner: UI + QA
 Feature: UI（F02/F04/F05/F06/F07/F08/F09/F10/F12 的界面层）
 
@@ -101,3 +101,8 @@ Feature: UI（F02/F04/F05/F06/F07/F08/F09/F10/F12 的界面层）
 2. `ui` 单测含新文案守卫并全绿；`./scripts/verify.sh` ALL GREEN（旧守卫 + 新 3l）。
 3. `docs/acceptance/REPORT.md` 新增第十四轮（界面重设计）与截图清单；`PARITY.md` 追加一行。
 4. 原型与实现不一致处要么改实现、要么先改原型与 UI-SPEC 并在 Comments 留痕。
+
+## Progress
+
+- 2026-12-31 第 1 步（骨架与令牌 + 站点轨折叠）已落地：`ui/src/styles.css` 补全令牌与 `.rail / .topbar / .ws-tabs / .statusbar / .subnav / .menu` 组件类；`render()` 改为「站点轨 224（可折叠 0）+ 顶栏 48（Content·Media·Site + 服务控件 + 检查芯片 + Publish ▾ 菜单）+ 内容区 + 状态栏 26」；站点轨 = 品牌 + 折叠控件 `‹` + 站点搜索（前端过滤，原先未接线）+ 只显示状态的圆点（不再可点启停）+ `＋ Add site ▾` 菜单（Existing / New / From Git / Watch folder…）+ Settings/Reference；Site 工作区改为 220 子导航（Config·Appearance·Server / Check·Publishing / History）+ 详情，删除 Site›General；Publish ▾ 打开菜单（All destinations (N) / 各未暂停目的地 / Manage destinations…），删除顶栏旧 Check/Templates/Log/Reference/Publish to X 按钮（Reference 移到轨底、Log 进状态栏、检查进芯片）；`⌘\` 折叠/展开站点轨，状态存全局 `settings.json` 的 `rail_collapsed`（`AppSettings` 新字段）。真实窗口截图 `docs/acceptance/screenshots/18-shell-content-workspace.jpg`、`19-site-workspace-subnav.jpg`、`20-rail-collapsed.jpg`；`rail_collapsed:true` 写入 settings.json 并复原为 false。前端 15 tests、lib 155 passed。
+- 待办：第 1 步余下（`--appearance` 面板类、按钮小尺寸变体统一、窗口无站点态细化）、第 2–8 步。
