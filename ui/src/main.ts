@@ -466,18 +466,20 @@ async function startPublish(ids: string[]) {
   let plan: any;
   try { plan = await call("plan_publish_cmd", { siteId: S.siteId, targetIds: ids }); }
   catch (e: any) { S.publishView = { stage: "done", ids, run: { ok: false, error: typeof e === "string" ? e : e?.message ?? String(e), targets: [] } }; render(); return; }
+  S.check = await call("run_check_cmd", { siteId: S.siteId, force: false }).catch(() => S.check);
   if (!plan.check?.ok || plan.show_changes) { S.publishView = { stage: "plan", ids, plan }; render(); return; }
   await executePublish(ids);
 }
 
 async function executePublish(ids: string[]) {
   if (!S.siteId) return;
-  S.publishView = { stage: "running", ids };
+  const prevPlan = (S.publishView as any)?.plan;
+  S.publishView = { stage: "running", ids, plan: prevPlan };
   render();
   let run: any;
   try { run = await call("run_publish_cmd", { siteId: S.siteId, targetIds: ids }); }
   catch (e: any) { run = { ok: false, error: typeof e === "string" ? e : e?.message ?? String(e), targets: [] }; }
-  S.publishView = { stage: "done", ids, run };
+  S.publishView = { stage: "done", ids, run, plan: prevPlan };
   S.targets = await call("get_publish_targets", { siteId: S.siteId });
   S.sourceStatus = await call("source_push_status", { siteId: S.siteId }).catch(() => S.sourceStatus);
   render();
@@ -1353,58 +1355,98 @@ function renderModal(): string {
   }
   if (m.kind === "publish") {
     const pv = S.publishView;
-    const titleOf = (id: string) => S.targets.find((x) => x.id === id)?.name ?? id;
-    if (!pv) {
-      const active = S.targets.filter((x) => !x.paused);
-      const failed = active.filter((x) => (x.last_status ?? "").startsWith("Failed") || (x.last_status ?? "").includes("Aborted"));
-      return `<div class="modal-backdrop" data-close-modal="1"><div class="modal"><h3>Publish</h3>
-        ${S.targets.map((x) => `<div class="finding"><div class="body"><b>${esc(x.name || x.id)}</b> <span class="pill">${esc(targetKindSummary(x))}</span>${x.paused ? ' <span class="small">(paused)</span>' : ""}${x.last_status ? `<div class="small">${esc(x.last_status)}${x.last_published_at ? " · " + new Date(x.last_published_at).toLocaleString() : ""}</div>` : ""}</div><button class="btn small primary" data-publish-target="${esc(x.id)}">Publish</button></div>`).join("") || `<div class="small">No publish destinations yet.</div><button class="btn primary" id="add-target">Add Destination…</button>`}
-        ${active.length > 1 ? `<div class="hr"></div><button class="btn" id="publish-all">Publish to All (${active.length})</button>` : ""}
-        ${failed.length ? ` <button class="btn" id="publish-retry" data-failed="${failed.map((x) => x.id).join(",")}">Try Again (${failed.length} failed)</button>` : ""}
-        <div class="hr"></div><button class="btn" data-close-modal="1">Close</button></div></div>`;
-    }
-    if (pv.stage === "planning") return `<div class="modal-backdrop"><div class="modal"><h3>Checking site…</h3><div class="small">Running the pre-publish check for ${esc(pv.ids.map(titleOf).join(", "))}</div></div></div>`;
-    if (pv.stage === "running") return `<div class="modal-backdrop"><div class="modal"><h3>Publishing…</h3><div class="small">Committing source, pushing if enabled, then publishing to ${esc(pv.ids.map(titleOf).join(", "))}</div><div class="hr"></div><button class="btn" id="cancel-publish">Cancel Publish</button></div></div>`;
+    if (!pv) return `<div class="modal-backdrop" data-close-modal="1"><div class="modal sheet pub-sheet"><h3>Publish</h3><div class="sheet-actions"><button class="btn ghost" data-close-modal="1">Close</button></div></div></div>`;
+    if (pv.stage === "planning") return `<div class="modal-backdrop"><div class="modal sheet pub-sheet"><h3>Publish</h3><div class="tl-row"><span class="tl-glyph muted">…</span><span class="tl-text">Check</span></div></div></div>`;
+    if (pv.stage === "running") return `<div class="modal-backdrop"><div class="modal sheet pub-sheet"><h3>Publishing…</h3>
+        <div class="sheet-actions"><button class="btn ghost" id="cancel-publish">Cancel</button></div></div></div>`;
     if (pv.stage === "plan") {
-      const plan = pv.plan;
+      const plan = pv.plan ?? {};
       const errs: string[] = plan.check?.errors ?? [];
       const src = plan.source ?? {};
       const srcChanges: any[] = src.changes ?? [];
-      const changeRow = (c: any) => `<div class="small">${c.action === "Delete" ? "🗑 remove" : c.action === "Add" ? "＋ add" : "✎ change"} ${esc(c.path)}${c.size ? " · " + c.size + " B" : ""}</div>`;
-      const targetErrors = (plan.targets ?? []).filter((t: any) => t.error);
-      const blocked = !plan.check?.ok || targetErrors.length > 0;
-      return `<div class="modal-backdrop"><div class="modal" style="width:min(820px,96vw)"><h3>Publish — review changes</h3>
-        ${errs.length ? `<div class="finding"><div class="body"><span class="sev error">check</span> The site check found blocking errors:<div class="small">${errs.map((e) => esc(e)).join("<br/>")}</div></div></div>` : `<div class="small">Check passed.</div>`}
-        <div class="section-title">Source changes (committed locally${src.push_enabled ? ", then pushed" : ""})</div>
-        ${srcChanges.length ? srcChanges.map(changeRow).join("") : `<div class="small">${src.has_git === false ? "No git repository yet — one will be initialised and the source committed." : "Nothing to commit — working tree is clean."}</div>`}
-        <div class="small" style="margin-top:4px">${src.push_enabled ? (src.push_handled_by_actions ? "Source push: handled by the GitHub Actions destination (not pushed twice)." : `Source push: → ${esc(src.repo)} · ${esc(src.branch)}`) : "Source push is off — source is only committed locally."}</div>
-        <div class="section-title">Output destinations</div>
-        ${(plan.targets ?? []).map((t: any) => `<div class="finding"><div class="body"><div class="title">${esc(t.name)} <span class="pill">${esc(t.kind)}</span></div>
-          ${t.error ? `<div class="small" style="color:var(--red)">${esc(t.error)}</div>` : ""}
-          ${t.reminder ? `<div class="small">${esc(t.reminder)}</div>` : ""}
-          ${(t.changes ?? []).map(changeRow).join("")}
-          ${!(t.changes ?? []).length && !t.error && !t.reminder ? `<div class="small">Everything is up to date.</div>` : ""}
-        </div></div>`).join("")}
-        <div class="hr"></div>
-        <button class="btn primary" id="confirm-publish" ${blocked ? "disabled" : ""}>Commit &amp; Publish ${pv.ids.length} destination(s)</button>
-        <button class="btn" data-close-modal="1">Cancel</button></div></div>`;
+      const warns = (S.check?.findings ?? []).filter((f: any) => String(f.severity).toLowerCase() === "warning").length;
+      const badge = (a: string) => a === "Delete" ? `<span class="chg del">D</span>` : a === "Add" ? `<span class="chg add">A</span>` : `<span class="chg mod">M</span>`;
+      const fileRow = (c: any) => `<div class="pub-file">${badge(String(c.action ?? ""))}<span class="mono">${esc(c.path)}</span></div>`;
+      const shown = srcChanges.slice(0, 3);
+      const more = srcChanges.length - shown.length;
+      const planById = new Map<string, any>((plan.targets ?? []).map((t: any) => [t.id, t]));
+      const destIds = Array.from(new Set<string>([...pv.ids, ...S.targets.filter((t) => t.paused).map((t) => t.id)]));
+      const destRows = destIds.map((id) => {
+        const t: any = S.targets.find((x) => x.id === id) ?? { id, name: id, kind: {} };
+        const pt: any = planById.get(id);
+        const kind = (t.kind as any)?.kind === "Host" ? String((t.kind as any).protocol ?? "ftp").toUpperCase()
+          : (t.kind as any)?.kind === "LocalDirectory" ? "Local folder"
+          : (t.kind as any)?.kind === "GitHubPages" ? "GitHub Pages"
+          : (t.kind as any)?.kind === "ExternalBuild" ? "External build" : String((t.kind as any)?.kind ?? "");
+        let right = "";
+        if (pt?.error) right = `<span class="err-text">✕ ${esc(pt.error)}</span>`;
+        else if (pt?.reminder) right = `<span class="muted">Reminder only</span>`;
+        else if (pt?.strategy === "GitHubActions") right = `<span class="muted">Actions builds</span>`;
+        else if ((pt?.changes ?? []).length) right = `<span class="muted">${(pt.changes ?? []).length} files</span>`;
+        else if (pt) right = `<span class="muted">up to date</span>`;
+        return `<div class="pub-row"><span class="kind-pill">${esc(kind)}</span><span class="dest-name">${esc(t.name || id)}</span>${t.paused ? `<span class="pill amber">Paused</span>` : ""}<span class="spacer"></span>${right}</div>`;
+      }).join("");
+      const n = srcChanges.length;
+      const srcSummary = n === 0 ? "Nothing to commit" : `${n} files · commit locally${src.push_handled_by_actions ? ", pushed by GitHub Actions" : src.push_enabled ? `, push → ${src.branch ?? ""}` : ", local commit only"}`;
+      const blocked = errs.length > 0;
+      const failedHere = (plan.targets ?? []).filter((t: any) => t.error).length;
+      return `<div class="modal-backdrop"><div class="modal sheet pub-sheet">
+        <div class="pub-title"><h3>Publish</h3><span class="spacer"></span><span class="muted small">${pv.ids.length} ${pv.ids.length === 1 ? "destination" : "destinations"}</span></div>
+        <div class="pub-sec">
+          <div class="pub-row"><span class="pub-label">Check</span>
+            ${blocked ? `<span class="err-text">✕ ${errs.length} errors</span><span class="spacer"></span><button class="btn ghost small" id="pub-open-check">Open Check</button>`
+              : `<span class="ok-text">✓ Ready</span>${warns ? `<button class="btn ghost small" id="pub-warnings">${warns} warnings</button>` : ""}`}
+          </div>
+        </div>
+        <div class="pub-sec">
+          <div class="pub-row"><span class="pub-label">Source</span><span class="muted">${esc(srcSummary)}</span></div>
+          ${shown.map(fileRow).join("")}
+          ${more > 0 ? `<span class="muted small">+${more} more</span>` : ""}
+          ${blocked ? `<div class="err-text small">${errs.slice(0, 4).map((e) => esc(e)).join(" · ")}</div>` : ""}
+        </div>
+        <div class="pub-sec">
+          <div class="pub-label">Destinations</div>
+          ${destRows}
+        </div>
+        <div class="sheet-actions"><button class="btn ghost" data-close-modal="1">Cancel</button><button class="btn primary" id="confirm-publish" ${blocked ? "disabled" : ""}>Publish${failedHere ? ` (${pv.ids.length - failedHere} of ${pv.ids.length})` : ""}</button></div>
+      </div></div>`;
     }
     // done
     const run = pv.run ?? {};
-    const srcOk = run.source ? run.source.commit_ok !== false && run.source.push_status !== "failed" : null;
-    return `<div class="modal-backdrop" data-close-modal="1"><div class="modal" style="width:min(760px,96vw)"><h3>${run.ok ? "Publish finished" : "Publish failed"}</h3>
-      ${run.blocked ? `<div class="finding"><div class="body"><span class="sev error">check</span> Blocked by site check errors:<div class="small">${(run.check_errors ?? []).map((e: string) => esc(e)).join("<br/>")}</div></div></div>` : ""}
-      ${run.error ? `<div class="finding"><div class="body"><span class="sev error">error</span> ${esc(run.error)}</div></div>` : ""}
-      ${run.source ? `<div class="section-title">Source</div>
-        <div class="small">${run.source.commit_ok === false ? "✗" : "✓"} ${esc(run.source.commit_message || "")}</div>
-        <div class="small">${run.source.push_status === "failed" ? "✗" : run.source.push_status === "pushed" || run.source.push_status === "handled_by_actions" ? "✓" : "○"} ${run.source.push_status === "failed" ? "Source push failed — destinations were not run: " : ""}${esc(run.source.push_message || "")}</div>` : ""}
-      ${(run.targets ?? []).map((t: any) => `<div class="section-title">${t.ok ? "✓" : "✗"} ${esc(t.name)} <span class="pill">${esc(t.kind ?? "")}</span></div>
-        ${(t.steps ?? []).map((st: string) => `<div class="small">• ${esc(st)}</div>`).join("")}
-        ${t.ok ? `<div class="small">${esc(t.message ?? "Done")}${t.live_ok === true ? " · live check: reachable" : t.live_ok === false ? " · live check: not reachable yet" : ""}</div>` : `<div class="small" style="color:var(--red)">${esc(t.error ?? t.message ?? "failed")}</div>`}
-      `).join("")}
-      <div class="hr"></div>
-      ${(() => { const failed = (run.targets ?? []).filter((t: any) => !t.ok).map((t: any) => t.id); return failed.length ? `<button class="btn primary" id="publish-retry" data-failed="${failed.join(",")}">Try Again (${failed.length})</button>` : ""; })()}
-      <button class="btn" data-close-modal="1">Close</button></div></div>`;
+    const plan = pv.plan ?? {};
+    const commitN = (plan.source?.changes ?? []).length;
+    const branch = plan.source?.branch || S.sourceStatus?.resolved_branch || "";
+    const rows: string[] = [];
+    if (run.blocked) {
+      rows.push(`<div class="tl-row"><span class="tl-glyph err">✕</span><span class="tl-text">Check failed<div class="tl-sub">${(run.check_errors ?? []).map((e: string) => esc(e)).join(" · ")}</div></span></div>`);
+    } else if (run.error) {
+      rows.push(`<div class="tl-row"><span class="tl-glyph err">✕</span><span class="tl-text">${esc(run.error)}</span></div>`);
+    }
+    const src = run.source as any;
+    if (src) {
+      if (src.commit_ok === false) rows.push(`<div class="tl-row"><span class="tl-glyph err">✕</span><span class="tl-text">Commit failed<div class="tl-sub">${esc(src.commit_message ?? "")}</div></span></div>`);
+      else rows.push(`<div class="tl-row"><span class="tl-glyph ok">✓</span><span class="tl-text">Committed ${commitN || 1} files</span></div>`);
+      if (src.push_status === "pushed") rows.push(`<div class="tl-row"><span class="tl-glyph ok">✓</span><span class="tl-text">Pushed → ${esc(branch)}</span></div>`);
+      else if (src.push_status === "handled_by_actions") rows.push(`<div class="tl-row"><span class="tl-glyph ok">✓</span><span class="tl-text">Push via GitHub Actions</span></div>`);
+      else if (src.push_status === "failed") rows.push(`<div class="tl-row"><span class="tl-glyph err">✕</span><span class="tl-text">Source push failed<div class="tl-sub">Nothing was published${src.push_message ? " — " + esc(src.push_message) : ""}</div></span></div>`);
+      else if (src.push_status === "skipped" && src.commit_ok !== false) rows.push(`<div class="tl-row"><span class="tl-glyph muted">○</span><span class="tl-text">Local commit only</span></div>`);
+    }
+    for (const t of (run.targets ?? []) as any[]) {
+      const label = t.kind === "setup" ? (t.name ?? "GitHub Pages setup") : `${t.kind ?? ""}${t.name ? ` · ${t.name}` : ""}`;
+      if (t.ok) {
+        const msg = t.kind === "setup" ? ((t.steps ?? []).join(" · ") || t.message || "") : (t.message ?? "Published");
+        rows.push(`<div class="tl-row"><span class="tl-glyph ok">✓</span><span class="tl-text">${esc(label)}${msg ? ` — ${esc(msg)}` : ""}${t.live_ok === true ? " · live ✓" : t.live_ok === false ? " · live ✗" : ""}</span></div>`);
+      } else {
+        rows.push(`<div class="tl-row"><span class="tl-glyph err">✕</span><span class="tl-text">${esc(label)}<div class="tl-sub">${esc(t.error ?? t.message ?? "failed")}</div></span></div>`);
+      }
+    }
+    const failed = (run.targets ?? []).filter((t: any) => !t.ok).map((t: any) => t.id);
+    const ok = !!run.ok;
+    return `<div class="modal-backdrop"${ok ? ` data-close-modal="1"` : ""}><div class="modal sheet pub-sheet">
+      <h3 class="sheet-title"><span class="title-glyph ${ok ? "ok" : "err"}">${ok ? "✓" : "✕"}</span>${ok ? "Published" : "Publish failed"}</h3>
+      <div class="pub-timeline">${rows.join("") || `<div class="muted small">—</div>`}</div>
+      <div class="sheet-actions">${failed.length ? `<button class="btn primary" id="publish-retry" data-failed="${failed.join(",")}">Try again (${failed.length})</button>` : `<button class="btn primary" data-close-modal="1">Done</button>`}</div>
+    </div></div>`;
   }
   if (m.kind === "template") {
     const { layout, info } = m.data ?? {};
@@ -1719,6 +1761,11 @@ function bind() {
   on("#do-add-target", "click", addTargetFromModal);
   on("#do-test-target", "click", testTargetFromModal);
   on("#confirm-publish", "click", () => executePublish(S.publishView?.ids ?? []));
+  on("#pub-warnings", "click", () => {
+    S.modal = null; S.tab = "site"; S.section = "check"; render();
+    window.setTimeout(() => { document.querySelector(".site-pane .finding .sev.warning")?.scrollIntoView({ block: "center" }); }, 50);
+  });
+  on("#pub-open-check", "click", async () => { S.modal = null; S.tab = "site"; S.section = "check"; render(); await runCheck(false); });
   on("#dismiss-crash", "click", async () => { S.crashReport = null; await call("clear_crash_report_cmd").catch(() => null); closeModal(); });
   on("#open-notif-settings", "click", () => call("open_notification_settings_cmd").catch(() => null));
   on("#publish-all", "click", () => startPublish(publishTargetIds()));
@@ -2199,7 +2246,7 @@ function onKey(e: KeyboardEvent) {
   else if (meta && e.shiftKey && e.key.toLowerCase() === "n") { e.preventDefault(); openModal("new-site"); }
   else if (meta && e.key === "r" && !e.shiftKey) { e.preventDefault(); startServer(); }
   else if (meta && e.key === ".") { e.preventDefault(); stopServer(); }
-  else if (meta && e.key === "p") { e.preventDefault(); S.lastPublish = null; S.publishView = null; openModal("publish"); }
+  else if (meta && !e.altKey && !e.shiftKey && e.key === "p") { e.preventDefault(); const ids = publishTargetIds(); if (ids.length) void startPublish(ids); }
   else if (meta && e.altKey && e.key.toLowerCase() === "p") { e.preventDefault(); S.tab = "site"; S.section = "check"; render(); runCheck(true); }
   else if (meta && e.shiftKey && e.key.toLowerCase() === "y") { e.preventDefault(); S.showLog = !S.showLog; if (S.showLog) refreshLogs().then(render); else render(); }
   else if (meta && e.altKey && e.key.toLowerCase() === "i") { e.preventDefault(); S.showInspector = !S.showInspector; render(); }
