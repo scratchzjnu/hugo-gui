@@ -221,6 +221,26 @@ sys.exit(1 if hits else 0)
 PY
 check $? "ui/src/main.ts: no removed explanation sentences or entry-point bindings"
 
+step "3m/5 beta audit guards (issue 36): media scope, usage, port banner, check semantics, CJK, confirm"
+grep -q 'protocol-asset' "$ROOT/src-tauri/Cargo.toml" \
+  && grep -q '"assetProtocol"' "$ROOT/src-tauri/tauri.conf.json" \
+  && ! grep -q '\$HOME/\*\*' "$ROOT/src-tauri/tauri.conf.json" \
+  && grep -q 'asset_protocol_scope' "$ROOT/src-tauri/src/app/mod.rs" \
+  && grep -q 'pub fn allow_media_scope' "$ROOT/src-tauri/src/app/commands.rs" \
+  && grep -q 'pub fn media_usage_details' "$ROOT/src-tauri/src/content/media.rs" \
+  && ! grep -q 'file: Some("hugo.toml".into())' "$ROOT/src-tauri/src/check/health.rs" \
+  && grep -q 'fn is_cjk_char' "$ROOT/src-tauri/src/content/pages.rs" \
+  && grep -q 'convertFileSrc' "$ROOT/ui/src/main.ts" \
+  && grep -q 'allow_media_scope' "$ROOT/ui/src/main.ts" \
+  && grep -q 'function renderPortBanner' "$ROOT/ui/src/main.ts" \
+  && grep -q 'Site health score' "$ROOT/ui/src/main.ts" \
+  && grep -q 'confirm-clean' "$ROOT/ui/src/main.ts" \
+  && grep -q 'reconcileMediaSelection' "$ROOT/ui/src/main.ts" \
+  && ! grep -q 'S.modal = { kind: "port-conflict"' "$ROOT/ui/src/main.ts" \
+  && [ -f "$ROOT/docs/adr/0009-media-thumbnail-asset-scope.md" ] \
+  && [ -f "$ROOT/docs/acceptance/REPORT-BETA-01.md" ]
+check $? "issue 36 beta-audit fixes: site-scoped asset thumbnails, expanded media usage, non-blocking port banner, check severity naming, CJK count, clean confirmation"
+
 step "4/5 release build"
 (cd "$ROOT/src-tauri" && cargo build --release 2>&1 | tail -1)
 check $? "cargo build --release"

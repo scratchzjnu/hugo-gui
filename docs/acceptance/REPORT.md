@@ -326,3 +326,11 @@ HugoKit RS.app/Contents/
 - 零调用命令：114 个注册命令中 UI 零调用 14 个，19 行裁决表见 issue 35 Comments（5 个接入、3 个 taxonomy 本轮不做、8 个非 UI/兼容路径保留、`site_overview` 留待 P2 删）。
 - 截图清单（`docs/acceptance/screenshots/`，真实窗口帧 1280×848）：`21-content-workspace.jpg`、`22-media-detail.jpg`、`23-site-config.jpg`、`24-site-appearance.jpg`、`25-site-server.jpg`、`26-site-publishing.jpg`、`27-site-check.jpg`、`28-site-history.jpg`、`29-publish-menu.jpg`、`30-settings.jpg`、`31-add-site.jpg`。Publish Review/Result 沿用上一轮真实窗口截图 15/16。
 - 截图方法：抓图期间 macOS 锁屏，OS 输入派发不可用且被遮挡的 WKWebView 会挂起 DOM 定时器/延迟绘制；用 `HUGOKIT_QA_TOUR=<stage>` 环境变量让真实应用在启动后调用与界面按钮相同的函数切到目标页并停在已绘制的帧上（`on_app_open` 回传 `qa_tour` → `startQaTour`，每步写 `ui_heartbeat` 供定位；一进程一 stage），`caffeinate -u` 唤醒显示后由 computer-use 抓窗口帧。仅测试用的环境变量钩子，正常启动不受影响。
+
+## 8. 第十五轮：首次公开测试审计修复（issue 36，2026-12-31）
+
+- 独立盲测：只告知「Hugo 网站内容管理与发布工具。」，子智能体未读源码/设计文档/本次会话，纯点击探索约 30 次交互，产出 `docs/acceptance/REPORT-BETA-01.md`（12 张截图）。审计把 16 条观察裁决为真缺陷 10、假阳性 4、设计如此 2，拆为 #36（P0/P1 + 低成本 P2）与 #37（P3 打磨与补测），经 Q1–Q6 逐条确认。
+- 媒体：ADR-0009 站点根受限 `asset://` scope + `convertFileSrc`，Media 缩略图与详情预览显示真实图片，失败回退扩展名块；点击缩略图/预览打开应用内灯箱，`Quick Look` 失败 toast 并回退灯箱；`USED BY` 扩大扫描到 `content/`、项目与主题 `layouts/`、`data/`、配置，区分页面引用与模板/配置引用；切换筛选清理失效详情；详情补 Modified。
+- Server / Check / Content：端口冲突改为顶栏下非阻断提示条 + Server 页显示实际端口与一键采纳；Check 分级摘要（全 NOTE 为 `Ready to publish · N notes`）、标 `Site health score`、首次按钮 `Check`、finding 来源改为真实配置文件名（`hugo.yaml`）；CJK 字数按字计；`Clean public/` 二次确认；跨年日期带年份。
+- 质量守卫：`scripts/verify.sh` 新增 `3m/5 beta audit guards`（14 项静态断言）；Rust 单测 155→158（媒体引用范围、CJK 字数、真实配置文件名）；`verify.sh` ALL GREEN。
+- 真实窗口截图（`docs/acceptance/screenshots/`）：`32-beta-media-thumbnails.jpg`、`33-beta-media-lightbox.jpg`、`34-beta-check-summary.jpg`、`35-beta-port-conflict.jpg`、`36-beta-clean-confirm.jpg`。

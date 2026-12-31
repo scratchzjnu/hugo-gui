@@ -24,6 +24,14 @@ pub struct MediaItem {
     pub kind: String,
     pub size: u64,
     pub is_image: bool,
+    pub modified: u64,
+}
+
+/// One place where a media file is referenced (USED BY).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MediaUsage {
+    pub path: String,
+    pub category: String,
 }
 
 fn ext_of(p: &Path) -> String {
@@ -66,6 +74,9 @@ pub fn scan_media(site_root: &Path) -> Result<Vec<MediaItem>> {
                 kind: kind.to_string(),
                 size: entry.metadata().map(|m| m.len()).unwrap_or(0),
                 is_image: kind == "image",
+                modified: entry.metadata().ok().and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs()).unwrap_or(0),
             });
         }
     }
@@ -159,18 +170,60 @@ pub fn rename_media(site_root: &Path, from_rel: &str, new_name: &str) -> Result<
 }
 
 pub fn pages_using_media(site_root: &Path, media_rel: &str) -> Result<Vec<String>> {
+    Ok(media_usage_details(site_root, media_rel)?.into_iter().map(|u| u.path).collect())
+}
+
+/// Find every reference to `media_rel` across content, templates, data and config files.
+/// Hugo assets are commonly referenced from theme layouts or hugo.yaml, not only from content.
+pub fn media_usage_details(site_root: &Path, media_rel: &str) -> Result<Vec<MediaUsage>> {
     let name = Path::new(media_rel).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let mut found = Vec::new();
-    let content = site_root.join("content");
-    if !content.exists() { return Ok(found); }
-    for entry in WalkDir::new(&content).into_iter().filter_map(|e| e.ok()) {
-        if !entry.file_type().is_file() { continue; }
-        if let Ok(text) = fs::read_to_string(entry.path()) {
-            if text.contains(&name) {
-                found.push(entry.path().strip_prefix(site_root).unwrap_or(entry.path()).to_string_lossy().to_string());
+    if name.is_empty() { return Ok(Vec::new()); }
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for dir in ["content", "layouts", "themes", "data", "config"] {
+        let p = site_root.join(dir);
+        if p.exists() { roots.push(p); }
+    }
+    // Root-level config files: hugo.yaml/toml/json, config.yaml/toml/json.
+    let mut files: Vec<PathBuf> = Vec::new();
+    if let Ok(rd) = fs::read_dir(site_root) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if !p.is_file() { continue; }
+            let fname = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if (fname.starts_with("hugo.") || fname.starts_with("config."))
+                && matches!(ext_of(&p).as_str(), "yaml" | "yml" | "toml" | "json") {
+                files.push(p);
             }
         }
     }
+    for root in &roots {
+        for entry in WalkDir::new(root)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|e| {
+                let n = e.file_name().to_string_lossy();
+                !n.starts_with('.') && !matches!(n.as_ref(), "public" | "node_modules" | "resources" | ".hugokit")
+            })
+            .filter_map(|e| e.ok())
+        {
+            if entry.file_type().is_file() { files.push(entry.path().to_path_buf()); }
+        }
+    }
+    let mut found: Vec<MediaUsage> = Vec::new();
+    for file in files {
+        let rel = file.strip_prefix(site_root).unwrap_or(&file).to_string_lossy().to_string();
+        let text = match fs::read_to_string(&file) { Ok(t) => t, Err(_) => continue };
+        if !text.contains(&name) || found.iter().any(|u| u.path == rel) { continue; }
+        let category = if rel.starts_with("content/") || rel == "content" {
+            "page"
+        } else if rel.starts_with("hugo.") || rel.starts_with("config.") || rel.starts_with("config/") || rel.starts_with("data/") {
+            "config"
+        } else {
+            "template"
+        };
+        found.push(MediaUsage { path: rel, category: category.to_string() });
+    }
+    found.sort_by(|a, b| a.category.cmp(&b.category).then_with(|| a.path.cmp(&b.path)));
     Ok(found)
 }
 
@@ -343,5 +396,22 @@ mod tests {
         assert_eq!(affected.len(), 2);
         assert!(fs::read_to_string(root.join("content/p.md")).unwrap().contains("![](b.png)"));
         assert!(root.join("static/media/b.png").exists());
+    }
+
+    #[test]
+    fn media_usage_details_covers_content_template_and_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("content/posts")).unwrap();
+        fs::create_dir_all(root.join("themes/t/layouts/partials")).unwrap();
+        fs::write(root.join("content/posts/a.md"), "![](logo.png)").unwrap();
+        fs::write(root.join("themes/t/layouts/partials/header.html"), "<img src=\"/images/logo.png\">").unwrap();
+        fs::write(root.join("hugo.yaml"), "params:\n  logo: logo.png\n").unwrap();
+        let u = media_usage_details(root, "static/images/logo.png").unwrap();
+        assert_eq!(u, vec![
+            MediaUsage { path: "hugo.yaml".into(), category: "config".into() },
+            MediaUsage { path: "content/posts/a.md".into(), category: "page".into() },
+            MediaUsage { path: "themes/t/layouts/partials/header.html".into(), category: "template".into() },
+        ]);
     }
 }

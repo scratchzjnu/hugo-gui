@@ -11,6 +11,9 @@
 | Hugo Extended | 支持内置 LibSass 编译 SCSS 的 Hugo 发行版，HugoKit 自动安装的目标版本。 |
 | Dart Sass | 外部 Sass 编译器；站点需要且本机缺失时由 HugoKit 下载验证副本并置于 Hugo 同目录。 |
 | Server（开发服务器） | `hugo server` 子进程，按站点独立运行、独立端口，启用 LiveReload。 |
+| Effective Port（实际端口） | `hugo server` 真正监听的端口；期望端口被占用而自动改端口时，实际端口与站点配置中的期望端口不同。 |
+| Site Health Score（站点健康分） | Check 报告的 0–100 评分，按 finding 级别扣分，用于表示站点当前健康度。 |
+| Media Usage（媒体引用） | 媒体文件在站点内容、主题/项目模板、数据或配置中被引用的位置集合；分为页面引用与模板/配置引用。 |
 | External Hugo Server | 在 HugoKit 之外启动、但项目目录与已添加站点匹配的 `hugo server` 进程；只能观察，不能被误停。 |
 | Page（页面） | `content/` 下的一个 Markdown/HTML 内容文件；leaf bundle 的 `index.md` 连同同目录资源视为一个页面。 |
 | Section Landing Page | `_index.*` 章节页；在页面列表中带章节标签，可编辑但不属于 Custom order 子行。 |

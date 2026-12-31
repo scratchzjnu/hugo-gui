@@ -220,3 +220,4 @@
 - **§11 History**：文件明细行内联 `Undo file`；首行内嵌 diff 取 `FileChange.diff` 前 6 行。
 - **§14 Add site**：不画 `Choose…` 按钮（无原生目录选择器）；`Existing folder` 段只保留目录 + 检查；`Watch folder…` 与 `From Git` 各自独立。
 - **§06 Config**：`Structured` 保存前弹 `Review changes` diff Sheet 再落盘；`Raw` 直接保存；吸底条脏计数来自前端 `configEdits`。
+- **issue 36 回写（首次公开测试审计，2026-12-31）**：§05 Media 缩略图与详情预览通过站点根受限的 `asset://` 渲染真实图片（ADR-0009），加载失败回退扩展名块；点缩略图/详情预览打开应用内灯箱，`Quick Look` 失败时 toast 并回退灯箱；详情补 Modified，`USED BY` 区分可跳页面的 `page` 与只显示路径的 `template`/`config`；切换筛选清理失效的详情选中项。§08 Server 端口冲突改为顶栏下非阻断提示条（`Use N as default` / `Stop server` / `×`）并在 PORT 行显示 `Running on N (M in use)` 与 `Use N`；`Clean public/` 增加确认 Sheet。§10 Check 分级摘要（`N issues to fix · N notes`，全 NOTE 时为 `Ready to publish · N notes`），评分区标 `Site health score`，趋势条 tooltip 为构建耗时，首次未跑过时按钮为 `Check`；§02 Content 跨年日期带年份。

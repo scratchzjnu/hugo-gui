@@ -29,6 +29,13 @@ pub fn run() {
         .manage(app_state)
         .setup(|app| {
             platform::setup_tray(app)?;
+            // ADR-0009: grant asset-protocol read access only to registered site roots.
+            let scope = app.asset_protocol_scope();
+            if let Ok(reg) = crate::domain::site::SiteRegistry::load() {
+                for rec in reg.data.sites {
+                    let _ = scope.allow_directory(&rec.path, true);
+                }
+            }
             // Opt-in QA automation bridge: HUGOKIT_QA_AUTOMATION=1 enables driving the real UI
             // through a file-dropped JS snippet when OS-level input is unavailable (e.g. locked screen).
             if std::env::var("HUGOKIT_QA_AUTOMATION").is_ok() {
@@ -96,6 +103,7 @@ pub fn run() {
             commands::page_versions,
             commands::restore_version,
             commands::list_media,
+            commands::allow_media_scope,
             commands::add_media_cmd,
             commands::import_media_cmd,
             commands::rename_media_cmd,

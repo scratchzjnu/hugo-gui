@@ -90,6 +90,52 @@ fn assets_bytes(root: &Path) -> u64 {
         .sum()
 }
 
+/// The actual main config filename for finding locations (never hardcode hugo.toml).
+fn config_file_label(site_root: &Path) -> Option<String> {
+    crate::check::fixes::config_file_path(site_root)
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+}
+
+fn config_base_url_findings(site_root: &Path) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    match config_base_url(site_root) {
+        None => findings.push(Finding {
+            id: "baseurl-missing".into(),
+            severity: Severity::Error,
+            title: "baseURL is missing".into(),
+            detail: "Set the site's address in Site › Config, or through the publish target.".into(),
+            file: config_file_label(site_root),
+            line: None,
+            fix: Some("baseurl".into()),
+        }),
+        Some(url) => {
+            let lower = url.to_lowercase();
+            if lower.contains("localhost") || lower.contains("127.0.0.1") {
+                findings.push(Finding {
+                    id: "baseurl-localhost".into(),
+                    severity: Severity::Error,
+                    title: "baseURL points at localhost".into(),
+                    detail: format!("baseURL is {url}. Set the site's public address."),
+                    file: config_file_label(site_root),
+                    line: None,
+                    fix: Some("baseurl".into()),
+                });
+            } else if !url.ends_with('/') {
+                findings.push(Finding {
+                    id: "baseurl-slash".into(),
+                    severity: Severity::Note,
+                    title: "baseURL has no slash at the end".into(),
+                    detail: format!("baseURL is {url}; Hugo expects a trailing slash."),
+                    file: config_file_label(site_root),
+                    line: None,
+                    fix: None,
+                });
+            }
+        }
+    }
+    findings
+}
+
 fn config_base_url(site_root: &Path) -> Option<String> {
     let doc = load_config(site_root).ok()?;
     doc.parsed
@@ -334,7 +380,7 @@ fn github_publish_findings(site_root: &Path, base_url: Option<&str>) -> Vec<Find
                 severity: Severity::Warning,
                 title: "baseURL does not match the GitHub Pages address of this repository".into(),
                 detail: format!("baseURL is {base}, but {owner}/{repo} is served at {expected}"),
-                file: Some("hugo.toml".into()),
+                file: config_file_label(site_root),
                 line: None,
                 fix: None,
             });
@@ -427,43 +473,7 @@ pub fn run_check(site_root: &Path, opts: &BuildOptions) -> Result<CheckReport> {
 
     let out_dir = output_dir(site_root);
 
-    // baseURL checks
-    match config_base_url(site_root) {
-        None => findings.push(Finding {
-            id: "baseurl-missing".into(),
-            severity: Severity::Error,
-            title: "baseURL is missing".into(),
-            detail: "Set the site's address in Site › Config, or through the publish target.".into(),
-            file: Some("hugo.toml".into()),
-            line: None,
-            fix: Some("baseurl".into()),
-        }),
-        Some(url) => {
-            let lower = url.to_lowercase();
-            if lower.contains("localhost") || lower.contains("127.0.0.1") {
-                findings.push(Finding {
-                    id: "baseurl-localhost".into(),
-                    severity: Severity::Error,
-                    title: "baseURL points at localhost".into(),
-                    detail: format!("baseURL is {url}. Set the site's public address."),
-                    file: Some("hugo.toml".into()),
-                    line: None,
-                    fix: Some("baseurl".into()),
-                });
-            } else if !url.ends_with('/') {
-                findings.push(Finding {
-                    id: "baseurl-slash".into(),
-                    severity: Severity::Note,
-                    title: "baseURL has no slash at the end".into(),
-                    detail: format!("baseURL is {url}; Hugo expects a trailing slash."),
-                    file: Some("hugo.toml".into()),
-                    line: None,
-                    fix: None,
-                });
-            }
-        }
-    }
-
+    findings.extend(config_base_url_findings(site_root));
     findings.extend(github_publish_findings(site_root, config_base_url(site_root).as_deref()));
 
     for t in theme_submodule_empty(site_root) {
@@ -955,6 +965,16 @@ mod tests {
         fs::write(root.join("layouts/index.html"), "{{ toCSS (dict \"transpiler\" \"libsass\") }}").unwrap();
         let f = config_lint_findings(root);
         assert!(f.iter().any(|x| x.id == "libsass" && x.fix.as_deref() == Some("libsass")));
+    }
+
+    #[test]
+    fn findings_name_the_actual_config_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("hugo.yaml"), "title: A\nbaseURL: https://example.com\n").unwrap();
+        let f = config_base_url_findings(root);
+        let slash = f.iter().find(|x| x.id == "baseurl-slash").expect("baseurl-slash finding");
+        assert_eq!(slash.file.as_deref(), Some("hugo.yaml"));
     }
 
     #[test]

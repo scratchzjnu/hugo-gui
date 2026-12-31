@@ -456,6 +456,15 @@ pub fn list_media(state: St<'_>, site_id: String) -> Result<Vec<media::MediaItem
     media::scan_media(&root).map_err(err)
 }
 
+/// Admit a site root to the asset-protocol scope (ADR-0009) before its thumbnails load.
+#[tauri::command]
+pub fn allow_media_scope(app: tauri::AppHandle, state: St<'_>, site_id: String) -> Result<(), String> {
+    use tauri::Manager;
+    let root = state.site_root(&site_id).ok_or("site not found")?;
+    app.asset_protocol_scope().allow_directory(&root, true).map_err(err)?;
+    Ok(())
+}
+
 #[tauri::command]
 pub fn add_media_cmd(state: St<'_>, site_id: String, source: String, rel_dir: String) -> Result<String, String> {
     let root = state.site_root(&site_id).ok_or("site not found")?;
@@ -488,9 +497,9 @@ pub fn trash_media(state: St<'_>, site_id: String, path: String) -> Result<Vec<S
 
 /// Pages that reference a media file (USED BY in the media detail panel).
 #[tauri::command]
-pub fn media_usage(state: St<'_>, site_id: String, path: String) -> Result<Vec<String>, String> {
+pub fn media_usage(state: St<'_>, site_id: String, path: String) -> Result<Vec<media::MediaUsage>, String> {
     let root = state.site_root(&site_id).ok_or("site not found")?;
-    media::pages_using_media(&root, &path).map_err(err)
+    media::media_usage_details(&root, &path).map_err(err)
 }
 
 #[tauri::command]

@@ -76,11 +76,33 @@ fn body_of(doc: &str) -> &str {
     }
 }
 
+fn is_cjk_char(c: char) -> bool {
+    matches!(c as u32,
+        0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF
+        | 0x3040..=0x30FF | 0xAC00..=0xD7AF)
+}
+
+/// CJK-aware word count: each CJK ideogram/kana/hangul counts as one word, Latin
+/// runs split on whitespace/punctuation. Reading time: 300 CJK chars or 200 Latin
+/// words per minute.
 pub fn count_words(body: &str) -> (usize, usize, usize) {
     let chars = body.chars().count();
-    let words = body.split_whitespace().count();
-    // ~200 words per minute
-    let minutes = words.div_ceil(200);
+    let mut cjk = 0usize;
+    let mut latin = 0usize;
+    let mut in_latin = false;
+    for c in body.chars() {
+        if is_cjk_char(c) {
+            if in_latin { latin += 1; in_latin = false; }
+            cjk += 1;
+        } else if c.is_alphanumeric() {
+            in_latin = true;
+        } else {
+            if in_latin { latin += 1; in_latin = false; }
+        }
+    }
+    if in_latin { latin += 1; }
+    let words = cjk + latin;
+    let minutes = ((cjk as f64 / 300.0) + (latin as f64 / 200.0)).ceil() as usize;
     (words, chars, minutes)
 }
 
@@ -895,5 +917,12 @@ mod tests {
         assert_eq!(v.len(), 1);
         assert!(v[0].1.contains(&"Attention".to_string()));
         assert!(v[0].1.contains(&"attention".to_string()));
+    }
+
+    #[test]
+    fn count_words_handles_cjk_and_mixed_text() {
+        assert_eq!(count_words("人工智能改变教育"), (8, 8, 1));
+        assert_eq!(count_words("Hugo 与 教育"), (4, 9, 1));
+        assert_eq!(count_words("one two three"), (3, 13, 1));
     }
 }

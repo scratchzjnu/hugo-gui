@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { completionsFor, applyCompletion, type CompletionContext } from "./complete";
 import { dropPointInRect, caretIndexFromRange } from "./drop";
@@ -91,7 +91,7 @@ const S = {
   mediaKind: "all" as "all" | "image" | "video" | "doc",
   mediaAlbum: "",
   albumMenu: false,
-  mediaUsage: [] as string[],
+  mediaUsage: [] as any[],
   showFind: false,
   findQuery: "",
   replaceQuery: "",
@@ -303,12 +303,13 @@ async function startServer() {
     const want = S.siteSettings?.server?.port;
     if (res?.Running?.port && want && res.Running.port !== want) {
       S.portConflict = { want, actual: res.Running.port };
-      S.modal = { kind: "port-conflict", data: S.portConflict };
+    } else {
+      S.portConflict = null;
     }
   } catch {}
   render();
 }
-async function stopServer() { if (!S.siteId) return; await call("stop_server", { siteId: S.siteId }); await refreshServer(S.siteId); render(); }
+async function stopServer() { if (!S.siteId) return; await call("stop_server", { siteId: S.siteId }); S.portConflict = null; await refreshServer(S.siteId); render(); }
 async function restartServer() { if (!S.siteId) return; S.server[S.siteId] = await call("restart_server", { siteId: S.siteId }); render(); }
 
 async function refreshLogs() { S.logs = await call("logs", { errorsOnly: S.logsErrorsOnly }); }
@@ -363,7 +364,8 @@ function fmtDay(raw: string | null | undefined): string {
   const t = Date.parse(raw);
   if (isNaN(t)) return String(raw).slice(5, 10);
   const d = new Date(t);
-  return `${MONTHS[d.getMonth()]} ${String(d.getDate()).padStart(2, "0")}`;
+  const year = d.getFullYear() !== new Date().getFullYear() ? `${d.getFullYear()} ` : "";
+  return `${year}${MONTHS[d.getMonth()]} ${String(d.getDate()).padStart(2, "0")}`;
 }
 const fmtCount = (n: number) => Number(n || 0).toLocaleString("en-US");
 const STATUS_FILTERS: [string, string][] = [["all", "All statuses"], ["published", "Published"], ["drafts", "Drafts"], ["scheduled", "Scheduled"], ["expired", "Expired"], ["changed", "Changed"]];
@@ -391,8 +393,36 @@ function filteredPages(): Page[] {
 function sectionPaths(section: string): string[] { return filteredPages().filter((p) => (p.section || "") === section).map((p) => p.path); }
 
 // ---------- media ----------
-async function loadMedia() { if (S.siteId) S.media = await call("list_media", { siteId: S.siteId }); }
-async function quickLookMedia(path: string) { await call("quick_look_media", { siteId: S.siteId, path }); }
+async function loadMedia() {
+  if (!S.siteId) return;
+  await call("allow_media_scope", { siteId: S.siteId }).catch(() => null);
+  S.media = await call("list_media", { siteId: S.siteId });
+}
+async function quickLookMedia(path: string) {
+  try { await call("quick_look_media", { siteId: S.siteId, path }); }
+  catch (e) { toast(String(e)); openMediaLightbox(path); }
+}
+function mediaUrl(m: any): string {
+  if (!m?.path || !m.is_image) return "";
+  try { return convertFileSrc(`${curSite()?.path ?? ""}/${m.path}`); } catch { return ""; }
+}
+function mediaThumbHtml(m: any): string {
+  const url = mediaUrl(m);
+  return url
+    ? `<span class="ext">${esc(extOf(m.name))}</span><img src="${esc(url)}" alt="${esc(m.name)}" loading="lazy" onerror="this.style.display='none'" />`
+    : `<span class="ext">${esc(extOf(m.name))}</span>`;
+}
+function openMediaLightbox(path: string) {
+  const m = S.media.find((x: any) => x.path === path);
+  if (!m || !m.is_image) return;
+  openModal("lightbox", { name: m.name, url: mediaUrl(m) });
+}
+function reconcileMediaSelection() {
+  if (S.selectedMedia && !filteredMedia().some((m: any) => m.path === S.selectedMedia.path)) {
+    S.selectedMedia = null;
+    S.mediaUsage = [];
+  }
+}
 async function trashMedia(path: string) {
   if (!confirm(`Move ${path.split("/").pop()} to the Trash? Pages that reference it will be listed after the move.`)) return;
   const used = await call("trash_media", { siteId: S.siteId, path });
@@ -600,6 +630,7 @@ function render() {
       ${renderSidebar()}
       <div class="main">
         ${renderToolbar()}
+        ${renderPortBanner()}
         <div class="workspace">
           ${renderListColumn()}
           ${renderMainColumn()}
@@ -700,6 +731,16 @@ function renderToolbar(): string {
       <span class="pub-wrap"><button id="publish-btn" class="btn primary">Publish ▾</button>${pubMenu}</span>
     </div>
   </div>`;
+}
+
+function renderPortBanner(): string {
+  const d = S.portConflict;
+  if (!d) return "";
+  return `<div class="port-banner"><span>Port ${esc(String(d.want))} in use · running on ${esc(String(d.actual))}</span>
+    <span class="spacer"></span>
+    <button class="btn soft small" id="port-keep-banner">Use ${esc(String(d.actual))} as default</button>
+    <button class="btn ghost small" id="port-stop-banner">Stop server</button>
+    <button class="icon-btn" id="port-dismiss" title="Dismiss">×</button></div>`;
 }
 
 function renderListColumn(): string {
@@ -813,7 +854,7 @@ function renderMediaPane(): string {
   for (const m of list) {
     const act = S.selectedMedia?.path === m.path ? "active" : "";
     html += `<div class="media-card ${act}" data-media="${esc(m.path)}">
-      <div class="thumb">${esc(extOf(m.name))}</div>
+      <div class="thumb" data-media-lightbox="${esc(m.path)}">${mediaThumbHtml(m)}</div>
       <div class="m-name">${esc(m.name)}</div>
       <div class="m-meta">${fmtSize(m.size)}</div>
     </div>`;
@@ -822,13 +863,20 @@ function renderMediaPane(): string {
   const sm = S.selectedMedia;
   if (sm) {
     const used = S.mediaUsage.length
-      ? S.mediaUsage.map((p) => { const title = S.pages.find((pg) => pg.path === p)?.title ?? p; return `<button class="usage-link" data-open-page="${esc(p)}">${esc(title)}</button>`; }).join("")
+      ? S.mediaUsage.map((u: any) => {
+          const p = typeof u === "string" ? { path: u, category: "page" } : u;
+          const title = S.pages.find((pg) => pg.path === p.path)?.title ?? p.path;
+          return p.category === "page"
+            ? `<button class="usage-link" data-open-page="${esc(p.path)}">${esc(title)}</button>`
+            : `<div class="usage-ref mono small">${esc(p.path)}</div>`;
+        }).join("")
       : `<span class="muted">—</span>`;
+    const modified = sm.modified ? new Date(sm.modified * 1000).toISOString().slice(0, 16).replace("T", " ") : "";
     html += `<div class="media-detail">
-      <div class="md-preview">${esc(extOf(sm.name))}</div>
+      <div class="md-preview" data-media-lightbox="${esc(sm.path)}">${mediaThumbHtml(sm)}</div>
       <div class="md-name">${esc(sm.name)}</div>
       <div class="md-prop">${esc(sm.album)} · ${esc(extOf(sm.name))}</div>
-      <div class="md-prop">${fmtSize(sm.size)}</div>
+      <div class="md-prop">${fmtSize(sm.size)}${modified ? ` · ${esc(modified)}` : ""}</div>
       <div class="hr"></div>
       <div class="overline">USED BY</div>
       <div class="md-usage">${used}</div>
@@ -1048,8 +1096,10 @@ function renderSiteSection(): string {
         ["build_drafts", "Include drafts"], ["build_future", "Include future content"], ["build_expired", "Include expired content"],
         ["disable_fast_render", "Disable fast render"], ["bind_all", "Preview on LAN"], ["open_browser", "Open in browser when starting"],
       ];
+      const conflict = isRunning(st) && S.portConflict && S.portConflict.want === opts.port ? S.portConflict : null;
       return `<div class="pane-head"><h2>Server</h2></div>
-        <div class="cfg-row"><label>Port</label><input id="srv-port" type="number" style="width:100px" value="${esc(String(opts.port ?? 1313))}" /></div>
+        <div class="cfg-row"><label>Port</label><input id="srv-port" type="number" style="width:100px" value="${esc(String(opts.port ?? 1313))}" />
+          ${conflict ? `<span class="small" id="effective-port">Running on ${esc(String(conflict.actual))} (${esc(String(conflict.want))} in use)</span><button class="btn soft small" id="port-keep-server">Use ${esc(String(conflict.actual))}</button>` : ""}</div>
         <div class="overline">FLAGS</div>
         <div class="flag-list">${flags.map(([k, label]) => `<label class="flag-inline"><span>${label}</span><input type="checkbox" class="switch" data-srv="${k}" ${opts[k] ? "checked" : ""} /></label>`).join("")}</div>
         <div class="overline">MAINTENANCE</div>
@@ -1129,14 +1179,19 @@ function diffHtml(diff: string): string {
 }
 
 function renderCheckView(): string {
-  const head = `<div class="pane-head"><h2>Check</h2><span class="spacer"></span><button class="btn soft" id="run-check">Check again</button></div>`;
+  const head = `<div class="pane-head"><h2>Check</h2><span class="spacer"></span><button class="btn soft" id="run-check">${S.check ? "Check again" : "Check"}</button></div>`;
   if (!S.check) return `${head}<div class="muted small">—</div>`;
   const r = S.check;
   const st = r.stats ?? {};
   const findings = (r.findings ?? []) as any[];
   const errors = findings.filter((f) => String(f.severity).toLowerCase() === "error").length;
+  const warnings = findings.filter((f) => String(f.severity).toLowerCase() === "warning").length;
+  const notes = findings.filter((f) => String(f.severity).toLowerCase() === "note").length;
+  const actionable = errors + warnings;
   const scoreClass = r.score == null ? "" : r.score >= 80 ? "green" : r.score >= 50 ? "orange" : "red";
-  const statusLine = r.built ? (findings.length ? `${findings.length} issue${findings.length === 1 ? "" : "s"} to fix` : "Ready to publish") : "Build failed";
+  const statusLine = r.built
+    ? `${actionable ? `${actionable} issue${actionable === 1 ? "" : "s"} to fix` : "Ready to publish"}${notes ? ` · ${notes} note${notes === 1 ? "" : "s"}` : ""}`
+    : "Build failed";
   const trend = (st.trend ?? []) as number[];
   const max = Math.max(...trend, 0.001);
   const bars = trend.map((v) => `<span class="trend-bar" style="height:${Math.max(3, Math.round((v / max) * 24))}px"></span>`).join("");
@@ -1152,9 +1207,9 @@ function renderCheckView(): string {
   return `${head}
     <div class="score-card">
       <div class="score ${scoreClass}">${r.score ?? "—"}</div>
-      <div class="score-body"><div class="score-status">${esc(statusLine)}</div><div class="score-meta">${esc(meta)}</div></div>
+      <div class="score-body"><div class="overline">Site health score</div><div class="score-status">${esc(statusLine)}</div><div class="score-meta">${esc(meta)}</div></div>
       <span class="spacer"></span>
-      <div class="trend">${bars}</div>
+      <div class="trend" title="Recent build times">${bars}</div>
     </div>
     <div class="findings">${rows || `<div class="findings-empty">0 issues</div>`}</div>`;
 }
@@ -1315,13 +1370,17 @@ function renderModal(): string {
       <button class="btn" data-close-modal="1">Cancel</button>
     </div></div>`;
   }
-  if (m.kind === "port-conflict") {
-    const d = m.data ?? S.portConflict;
-    return `<div class="modal-backdrop"><div class="modal"><h3>Port ${esc(String(d.want))} is in use</h3>
-      <div class="small">Another program is already listening on port ${esc(String(d.want))}. Hugo started on http://localhost:${esc(String(d.actual))}/ instead.</div>
-      <div class="hr"></div>
-      <button class="btn primary" id="port-keep">Keep port ${esc(String(d.actual))} as default</button>
-      <button class="btn" id="port-stop">Stop the server</button>
+  if (m.kind === "lightbox") {
+    return `<div class="modal-backdrop" data-close-modal="1"><div class="modal lightbox-modal">
+      <div class="lb-head"><span>${esc(m.data?.name ?? "")}</span><span class="spacer"></span><button class="icon-btn" data-close-modal="1" title="Close">×</button></div>
+      <img class="lb-img" src="${esc(m.data?.url ?? "")}" alt="${esc(m.data?.name ?? "")}" />
+    </div></div>`;
+  }
+  if (m.kind === "confirm-clean") {
+    return `<div class="modal-backdrop" data-close-modal="1"><div class="modal sheet" style="width:min(420px,94vw)">
+      <h3>Clean public/</h3>
+      <div class="small mono">public/</div>
+      <div class="sheet-actions"><button class="btn" data-close-modal="1">Cancel</button><button class="btn danger" id="confirm-clean-go">Clean public/</button></div>
     </div></div>`;
   }
   if (m.kind === "reference") {
@@ -1584,7 +1643,8 @@ function bind() {
   on("[data-keep]", "click", (e) => { void saveSnapshotKeep(Number((e.currentTarget as HTMLElement).dataset.keep)); });
   on("[data-hist-toggle]", "click", (e) => { const id = (e.currentTarget as HTMLElement).dataset.histToggle!; const cur = S.historyOpen ?? S.history[0]?.id ?? ""; S.historyOpen = cur === id ? "__none__" : id; render(); });
   on("#clear-hugo-cache", "click", async () => { await call("clear_hugo_cache"); toast("Hugo module cache cleared"); });
-  on("#clean-public", "click", async () => { if (!isRunning(serverState(S.siteId))) { await call("clean_public", { siteId: S.siteId }); toast("public/ cleaned"); } else toast("Stop the server before cleaning public/"); });
+  on("#clean-public", "click", () => { if (!isRunning(serverState(S.siteId))) openModal("confirm-clean"); else toast("Stop the server before cleaning public/"); });
+  on("#confirm-clean-go", "click", async () => { await call("clean_public", { siteId: S.siteId }); closeModal(); toast("public/ cleaned"); });
   on("[data-cfg]", "change", async (e) => {
     const key = (e.currentTarget as HTMLElement).dataset.cfg!;
     const val = (e.currentTarget as HTMLInputElement).value;
@@ -1792,21 +1852,24 @@ function bind() {
     openModal("fix");
   });
   on("#apply-fix", "click", async () => { await call("fix_apply_cmd", { siteId: S.siteId, fixId: S.fixPreview.fix_id, ctx: S.fixPreview._ctx }); closeModal(); await runCheck(true); });
-  on("#port-keep", "click", async () => {
-    const d = S.modal?.data ?? S.portConflict;
-    if (!d) return closeModal();
+  const keepEffectivePort = async () => {
+    const d = S.portConflict;
+    if (!d) return;
     const opts = { ...(S.siteSettings?.server ?? {}), port: d.actual };
     await call("set_server_options", { siteId: S.siteId, options: opts }).catch(() => null);
     S.siteSettings = await call("get_site_settings", { siteId: S.siteId }).catch(() => S.siteSettings);
     S.portConflict = null;
-    closeModal(); toast(`Default port set to ${d.actual}`); render();
-  });
-  on("#port-stop", "click", async () => {
+    toast(`Default port set to ${d.actual}`); render();
+  };
+  const stopOnConflict = async () => {
     await call("stop_server", { siteId: S.siteId }).catch(() => null);
     if (S.siteId) await refreshServer(S.siteId).catch(() => null);
     S.portConflict = null;
-    closeModal(); render();
-  });
+    render();
+  };
+  on("#port-keep-banner, #port-keep-server", "click", keepEffectivePort);
+  on("#port-stop-banner", "click", stopOnConflict);
+  on("#port-dismiss", "click", () => { S.portConflict = null; render(); });
   on("[data-log-filter]", "click", async (e) => { S.logsErrorsOnly = (e.currentTarget as HTMLElement).dataset.logFilter === "errors"; await refreshLogs(); renderLogDrawer(); });
   on("#clear-logs", "click", async () => { await call("clear_logs"); await refreshLogs(); renderLogDrawer(); });
   on("#export-logs", "click", async () => { const text = await call("export_logs", { errorsOnly: S.logsErrorsOnly }); await navigator.clipboard?.writeText(text); toast("Log copied"); });
@@ -1819,8 +1882,9 @@ function bind() {
   });
   on("#add-media", "click", () => { void addMediaFiles(); });
   on("#album-menu", "click", () => { S.albumMenu = !S.albumMenu; render(); });
-  on("[data-album]", "click", (e) => { S.mediaAlbum = (e.currentTarget as HTMLElement).dataset.album || ""; S.albumMenu = false; render(); });
-  on("[data-media-kind]", "click", (e) => { S.mediaKind = (e.currentTarget as HTMLElement).dataset.mediaKind as any; render(); });
+  on("[data-album]", "click", (e) => { S.mediaAlbum = (e.currentTarget as HTMLElement).dataset.album || ""; S.albumMenu = false; reconcileMediaSelection(); render(); });
+  on("[data-media-kind]", "click", (e) => { S.mediaKind = (e.currentTarget as HTMLElement).dataset.mediaKind as any; reconcileMediaSelection(); render(); });
+  on("[data-media-lightbox]", "click", (e) => openMediaLightbox((e.currentTarget as HTMLElement).dataset.mediaLightbox!));
   on("#md-quicklook", "click", () => S.selectedMedia && quickLookMedia(S.selectedMedia.path));
   on("#md-rename", "click", () => S.selectedMedia && renameMedia(S.selectedMedia.path));
   on("#md-trash", "click", () => S.selectedMedia && trashMedia(S.selectedMedia.path));
@@ -2276,6 +2340,7 @@ function onKey(e: KeyboardEvent) {
   }
   else if (meta && e.key === "\\") { e.preventDefault(); ($("#rail-toggle") as HTMLElement | null)?.click(); }
   else if (e.key === "Escape" && (S.addMenu || S.pubMenu || S.listMenu || S.albumMenu || S.targetMenuId || S.historyMenu)) { S.addMenu = false; S.pubMenu = false; S.listMenu = null; S.albumMenu = false; S.targetMenuId = null; S.historyMenu = false; render(); }
+  else if (e.key === "Escape" && S.portConflict && !S.modal) { S.portConflict = null; render(); }
   else if (e.key === "Escape" && S.modal) closeModal();
 }
 
