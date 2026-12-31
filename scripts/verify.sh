@@ -164,6 +164,26 @@ grep -q 'LocalDirectory(LocalDirectoryTarget)' "$ROOT/src-tauri/src/publish/mod.
   && grep -q 'settings-retry-git' "$ROOT/ui/src/main.ts"
 check $? "FTP/SFTP + local directory + external-build reminder + GitHub Pages destinations, pause/edit, git settings, add-site diagnosis"
 
+step "3k/5 design deliverables: IA + UI spec + 16-page drawio prototype + handoff issue"   # ADR-0008 / L19 / L20
+[ -f "$ROOT/docs/design/IA.md" ] \
+  && grep -q '^## 2. 现状审计' "$ROOT/docs/design/IA.md" \
+  && grep -q '^## 4. 导航模型' "$ROOT/docs/design/IA.md" \
+  && grep -q '^## 5. 屏幕清单' "$ROOT/docs/design/IA.md" \
+  && [ -f "$ROOT/docs/design/UI-SPEC.md" ] \
+  && grep -q '^## 2. 组件规格' "$ROOT/docs/design/UI-SPEC.md" \
+  && grep -q '^## 5. 文案表' "$ROOT/docs/design/UI-SPEC.md" \
+  && [ "$(grep -o '<diagram ' "$ROOT/docs/design/prototype/hugokit-rs-ui-prototype.drawio" | wc -l | tr -d ' ')" = "16" ] \
+  && grep -q 'name="01 Design system"' "$ROOT/docs/design/prototype/hugokit-rs-ui-prototype.drawio" \
+  && grep -q 'name="16 Navigation map"' "$ROOT/docs/design/prototype/hugokit-rs-ui-prototype.drawio" \
+  && [ "$(ls "$ROOT/docs/design/prototype/renders"/*.jpg 2>/dev/null | wc -l | tr -d ' ')" = "16" ] \
+  && [ -f "$ROOT/docs/adr/0008-ui-information-architecture-and-prototype-first.md" ] \
+  && grep -q 'Status: ready-for-agent' "$ROOT/.scratch/hugokit-replica/issues/35-ui-ia-redesign-implementation.md" \
+  && grep -q 'L19' "$ROOT/docs/QUALITY-GATES.md" \
+  && ! grep -q 'ftp-manifest-\*.json' "$ROOT/GLOSSARY.md" \
+  && ! grep -q '存放快照与本地设置' "$ROOT/GLOSSARY.md" \
+  && grep -q 'Workspace（工作区）' "$ROOT/GLOSSARY.md"
+check $? "docs/design (IA.md, UI-SPEC.md, 16-page prototype + 16 renders), ADR-0008, glossary sync, issue 35 ready-for-agent"
+
 step "4/5 release build"
 (cd "$ROOT/src-tauri" && cargo build --release 2>&1 | tail -1)
 check $? "cargo build --release"

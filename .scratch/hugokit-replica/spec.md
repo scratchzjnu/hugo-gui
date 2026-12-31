@@ -8,6 +8,7 @@
 - 架构决策：`docs/adr/0001`–`0004`。
 - 词汇表：`GLOSSARY.md`。
 - 团队与分工：`docs/team/TEAM.md`。
+- 界面信息架构、规格与原型：`docs/design/IA.md`、`docs/design/UI-SPEC.md`、`docs/design/prototype/hugokit-rs-ui-prototype.drawio`（ADR-0008）。
 - Issue：`.scratch/hugokit-replica/issues/01..20-*.md`（本地 markdown tracker）。
 
 ## 方案对比

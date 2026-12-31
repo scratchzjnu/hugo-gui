@@ -29,8 +29,12 @@
 | Credential Store（凭据存储） | 凭据的落盘方式：默认以密文保存在该站点自己的配置文件中，逐条可选择改存 macOS 钥匙串；明文不得进入受版本控制的文件或日志。 |
 | External Build（外部构建） | 构建产物发布方式之一：HugoKit 不构建也不上传，只提醒用户——源码推送后由外部 CI（如 Vercel）自行构建部署；不改写站点 baseURL、不生成 workflow。 |
 | Git Client（Git 客户端） | 系统安装的 `git` 可执行文件；HugoKit 调它做源码版本管理与推送，设置中探测其路径与版本。 |
-| Sync Manifest | `.hugokit/ftp-manifest-*.json`，记录上次发往某 FTP/SFTP 目标的文件 SHA-256 与目标坐标，用于增量同步。 |
+| Sync Manifest | `.hugokit/manifests/<targetId>.json`，记录上次发往某 FTP/SFTP 或本地目录目标的文件 SHA-256 与目标坐标，用于增量同步。 |
 | Template Preview | 以项目 `layouts/` 与主题 `layouts/` 合并树选择模板，用真实页面渲染的预览面板。 |
 | Inspector | 页面编辑器旁的元数据/版本/资源/反向链接检查器。 |
 | Backlinks（反向链接） | 指向当前页面的其他页面及其行号，来源限于 `ref`/`relref` 短代码与指向内容文件的相对 Markdown 链接。 |
-| Application Support | `~/Library/Application Support/HugoKit`（复刻为 `~/Library/Application Support/hugokit-rs`），存放快照与本地设置，绝不写入项目仓库。 |
+| Workspace（工作区） | 顶栏的三个一级区域：Content（页面与编辑）、Media（媒体）、Site（站点配置与发布）；是站点内导航的第二层。 |
+| Sheet（面板） | 居中于遮罩之上的模态浮层（Publish、Add site、Settings、Fix preview 等），Esc 关闭、⌘↩ 触发主按钮。 |
+| Status bar（状态栏） | 窗口底部 26px 条：左为 Git 分支与变更数，右为问题数与日志开关。 |
+| Prototype（高保真原型） | `docs/design/prototype/hugokit-rs-ui-prototype.drawio` 的多页界面原型；界面改动的视觉真值，先于代码更新，规范见 `docs/design/UI-SPEC.md`。 |
+| Application Support | `~/Library/Application Support/HugoKit`（复刻为 `~/Library/Application Support/hugokit-rs`），只放全局设置（settings.json）与站点注册表（sites.json）；站点级数据在 `<site>/.hugokit/`（ADR-0007）。 |
