@@ -7,7 +7,9 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use tauri::State;
 
+use crate::app::credentials;
 use crate::app::diagnostics;
+use crate::app::git as gitops;
 use crate::app::platform::{self, NotifyEvent};
 use crate::app::reference;
 use crate::app::update;
@@ -27,10 +29,11 @@ use crate::hugo::detect;
 use crate::hugo::install;
 use crate::hugo::log::LogEntry;
 use crate::hugo::server::ServerState;
-use crate::publish::github;
+use crate::publish::github::{self, GitHubStrategy};
+use crate::publish::local_dir;
 use crate::publish::manifest;
 use crate::publish::sftp;
-use crate::publish::{active_targets, PublishTarget, TargetKind};
+use crate::publish::{PublishTarget, SourcePushSettings, TargetKind};
 
 type St<'a> = State<'a, Arc<AppState>>;
 
@@ -78,12 +81,18 @@ pub fn hugo_ensure_sass() -> Result<String, String> {
 
 #[tauri::command]
 pub fn list_sites(state: St<'_>) -> Result<Value, String> {
-    let reg = state.registry.lock().map_err(err)?;
+    // Clone out of the registry lock first: site_settings() looks the site root up through the
+    // same mutex, so holding the guard across the loop would deadlock the whole app.
+    let (sites, watched): (Vec<crate::domain::site::SiteRecord>, Vec<String>) = {
+        let reg = state.registry.lock().map_err(err)?;
+        (reg.data.sites.clone(), reg.data.watched_folders.clone())
+    };
     let mut out = Vec::new();
-    for s in &reg.data.sites {
+    for s in &sites {
         let v = site::validate_site(Path::new(&s.path));
-        let page_count = crate::content::pages::scan_pages(Path::new(&s.path)).map(|p| p.len()).unwrap_or(0);
-        let drafts = crate::content::pages::scan_pages(Path::new(&s.path)).map(|p| p.iter().filter(|x| x.draft).count()).unwrap_or(0);
+        let pages = crate::content::pages::scan_pages(Path::new(&s.path)).unwrap_or_default();
+        let page_count = pages.len();
+        let drafts = pages.iter().filter(|x| x.draft).count();
         let settings = state.site_settings(&s.id);
         out.push(json!({
             "record": s, "valid": v.valid, "warning": v.warning,
@@ -91,7 +100,7 @@ pub fn list_sites(state: St<'_>) -> Result<Value, String> {
             "active_targets": settings.targets.len(),
         }));
     }
-    Ok(json!({ "sites": out, "watched_folders": reg.data.watched_folders }))
+    Ok(json!({ "sites": out, "watched_folders": watched }))
 }
 
 #[tauri::command]
@@ -661,102 +670,443 @@ pub fn github_prepare_target(state: St<'_>, site_id: String, target_id: String) 
 }
 
 #[tauri::command]
-pub fn test_target_connection(target: PublishTarget, password: Option<String>) -> Result<String, String> {
-    match &target.kind {
-        TargetKind::Host(h) => sftp::test_connection(h, password.as_deref(), None).map_err(err),
-        TargetKind::GitHubPages(g) => {
-            let token = github::load_github_token().map_err(err)?.ok_or("not signed in to GitHub")?;
-            github::github_api("GET", &format!("/repos/{}", g.repo), &token).map_err(err)?;
-            Ok(format!("Connected to {}", g.repo))
-        }
+pub fn git_detect() -> gitops::GitInfo {
+    gitops::detect_git()
+}
+
+fn site_git_auth_for(root: &Path, site_id: &str, source: &SourcePushSettings) -> gitops::GitAuth {
+    let token = credentials::get_secret(root, &credentials::account_site_token(site_id)).ok().flatten().filter(|s| !s.trim().is_empty());
+    let passphrase = credentials::get_secret(root, &credentials::account_site_passphrase(site_id)).ok().flatten().filter(|s| !s.trim().is_empty());
+    let key_path = source.ssh_key_path.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from);
+    match (key_path, token) {
+        // Priority (ADR-0005): site SSH key > site PAT > system credential.
+        (Some(k), _) => gitops::GitAuth { token: None, key_path: Some(k), passphrase },
+        (None, Some(t)) => gitops::GitAuth { token: Some(t), key_path: None, passphrase: None },
+        (None, None) => gitops::GitAuth::default(),
     }
 }
 
-fn publish_one(state: &AppState, site_id: &str, target_id: &str, password: Option<String>) -> Result<Value, String> {
-    let root = state.site_root(site_id).ok_or("site not found")?;
-    let settings = state.site_settings(site_id);
-    let target = settings.targets.iter().find(|t| t.id == target_id).ok_or("target not found")?.clone();
-    // Step 1: Check (error blocks publish).
-    let _ = crate::hugo::install::ensure_sass_for_site(&root);
-    let report = run_check(&root, &settings.build).map_err(err)?;
-    if report.findings.iter().any(|f| f.severity == crate::check::health::Severity::Error) {
-        return Ok(json!({ "stage": "check", "blocked": true, "report": report }));
-    }
-    match &target.kind {
-        TargetKind::GitHubPages(g) => {
-            let token = github::load_github_token().map_err(err)?;
-            // Prepare first: git init/origin, .gitignore, baseURL, the managed workflow and
-            // Pages itself. Without it the Actions strategy pushed a repo with no workflow.
-            let result = github::prepare_and_publish_github_pages(&root, g, token.as_deref()).map_err(err)?;
-            Ok(json!({ "stage": "done", "result": result }))
-        }
-        TargetKind::Host(h) => {
-            let build_dir = root.join(".hugokit").join(format!("build-{target_id}"));
-            let mut opts = settings.build.clone();
-            if let Some(url) = &h.public_url { opts.base_url = Some(url.clone()); }
-            opts.destination = Some(build_dir.strip_prefix(&root).unwrap_or(&build_dir).to_string_lossy().to_string());
-            let args = crate::hugo::command::build_args(&opts).map_err(err)?;
-            let hugo = detect::detect_hugo().ok_or("Hugo not found")?;
-            let out = SysCommand::new(&hugo.path)
-                .current_dir(&root)
-                .args(&args)
-                .env("PATH", crate::hugo::command::path_with_hugo_dir(&hugo.path))
-                .output()
-                .map_err(err)?;
-            if !out.status.success() {
-                return Err(format!("Hugo build failed: {}", String::from_utf8_lossy(&out.stderr)));
-            }
-            let transport = sftp::SystemTransport { target: h.clone(), password, key_path: None };
-            let mut m = sftp::load_target_manifest(&root, target_id);
-            let summary = sftp::publish_with_transport(&transport, &mut m, h, &build_dir).map_err(err)?;
-            sftp::persist_manifest(&root, target_id, &m).map_err(err)?;
-            Ok(json!({ "stage": "done", "summary": summary }))
+fn github_token_for(root: &Path, site_id: &str) -> Result<Option<String>, String> {
+    if let Some(t) = credentials::get_secret(root, &credentials::account_site_token(site_id)).map_err(err)? {
+        if !t.trim().is_empty() {
+            return Ok(Some(t));
         }
     }
+    github::load_github_token().map_err(err)
 }
 
-/// Run one publish, record status on the target and raise a native notification.
-fn publish_and_record(state: &AppState, site_id: &str, target: &PublishTarget, password: Option<String>) -> Result<Value, String> {
-    let res = publish_one(state, site_id, &target.id, password);
-    let label = format!("{} ({})", target.display_name(), platform::target_label(&target.kind));
-    let blocked = matches!(&res, Ok(v) if v.get("blocked").and_then(Value::as_bool).unwrap_or(false));
-    let cancelled = matches!(&res, Err(e) if e.contains("Publish cancelled"));
-    let ok = res.is_ok() && !blocked && !cancelled;
-    let summary = match &res {
-        Err(_) if cancelled => "Cancelled".to_string(),
-        Err(e) => format!("Failed: {}", e.chars().take(160).collect::<String>()),
-        _ if blocked => "Blocked by site check".to_string(),
-        Ok(v) => match v.get("summary") {
-            Some(s) if !s.is_null() => format!("Uploaded {} file(s)", s.get("uploaded").and_then(Value::as_u64).unwrap_or(0)),
-            _ => "Published".to_string(),
-        },
-    };
-    state.update_site_settings(site_id, |s| {
-        if let Some(t) = s.targets.iter_mut().find(|t| t.id == target.id) {
-            t.last_status = Some(summary.clone());
-            if ok {
-                t.last_published_at = Some(chrono::Utc::now().to_rfc3339());
-            }
-        }
-    });
-    platform::notify_publish(state, ok, &label, &summary);
-    res
+fn source_push_status_value(state: &AppState, site_id: &str) -> Value {
+    let root = state.site_root(site_id).unwrap_or_default();
+    let sp = state.site_settings(site_id).source_push;
+    let (repo, branch) = if root.is_dir() { gitops::resolve_repo_branch(&root, &sp.repo, &sp.branch) } else { (sp.repo.clone(), sp.branch.clone()) };
+    let token_loc = credentials::secret_location(&root, &credentials::account_site_token(site_id));
+    let pass_loc = credentials::secret_location(&root, &credentials::account_site_passphrase(site_id));
+    json!({
+        "settings": sp,
+        "git": gitops::detect_git(),
+        "resolved_repo": repo,
+        "resolved_branch": branch,
+        "token_saved": token_loc.is_some(),
+        "token_location": token_loc,
+        "passphrase_saved": pass_loc.is_some(),
+        "passphrase_location": pass_loc,
+    })
 }
 
 #[tauri::command]
-pub fn publish_target_cmd(state: St<'_>, site_id: String, target_id: String, password: Option<String>) -> Result<Value, String> {
-    let target = state
-        .site_settings(&site_id)
-        .targets
-        .iter()
-        .find(|t| t.id == target_id)
-        .cloned()
-        .ok_or("target not found")?;
-    crate::publish::cancel::begin();
-    publish_and_record(&state, &site_id, &target, password)
+pub fn source_push_status(state: St<'_>, site_id: String) -> Value {
+    source_push_status_value(&state, &site_id)
 }
 
-/// Cancel any in-flight publish: raise the flag and terminate running upload children.
+/// Save the site-level source-push settings; optional token/passphrase go to the credential
+/// store (vault by default, Keychain when `use_keychain`).
+#[tauri::command]
+pub fn save_source_push(state: St<'_>, site_id: String, settings: SourcePushSettings, token: Option<String>, passphrase: Option<String>, use_keychain: Option<bool>) -> Result<Value, String> {
+    let root = state.site_root(&site_id).ok_or("site not found")?;
+    let mut s = settings;
+    s.repo = s.repo.trim().to_string();
+    s.branch = s.branch.trim().to_string();
+    if s.ssh_key_path.as_deref().map(|v| v.trim().is_empty()).unwrap_or(false) { s.ssh_key_path = None; }
+    state.update_site_settings(&site_id, |x| x.source_push = s.clone());
+    let kc = use_keychain.unwrap_or(false);
+    if let Some(t) = token.filter(|t| !t.trim().is_empty()) {
+        credentials::set_secret(&root, &credentials::account_site_token(&site_id), t.trim(), kc).map_err(err)?;
+    }
+    if let Some(p) = passphrase.filter(|p| !p.is_empty()) {
+        credentials::set_secret(&root, &credentials::account_site_passphrase(&site_id), &p, kc).map_err(err)?;
+    }
+    Ok(source_push_status_value(&state, &site_id))
+}
+
+/// Pre-save diagnostic: `git ls-remote` against the repository using the credentials that
+/// would be used for a push. Never blocks saving; failures come back as ok=false + guidance.
+#[tauri::command]
+pub fn diagnose_source_push(state: St<'_>, site_id: String, repo: Option<String>, branch: Option<String>, ssh_key_path: Option<String>, token: Option<String>, passphrase: Option<String>) -> Result<Value, String> {
+    let root = state.site_root(&site_id).ok_or("site not found")?;
+    let stored = state.site_settings(&site_id).source_push;
+    let eff = SourcePushSettings {
+        enabled: stored.enabled,
+        repo: repo.unwrap_or_else(|| stored.repo.clone()),
+        branch: branch.unwrap_or_else(|| stored.branch.clone()),
+        ssh_key_path: ssh_key_path.or_else(|| stored.ssh_key_path.clone()),
+    };
+    let stored_auth = site_git_auth_for(&root, &site_id, &stored);
+    let key_path = eff.ssh_key_path.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from);
+    let auth = match key_path {
+        Some(k) => gitops::GitAuth { token: None, key_path: Some(k), passphrase: passphrase.filter(|p| !p.is_empty()).or(stored_auth.passphrase) },
+        None => gitops::GitAuth {
+            token: token.filter(|t| !t.trim().is_empty()).map(|t| t.trim().to_string()).or(stored_auth.token),
+            key_path: None,
+            passphrase: None,
+        },
+    };
+    let d = gitops::diagnose(&root, &eff.repo, &eff.branch, &auth);
+    Ok(json!(d))
+}
+
+#[tauri::command]
+pub fn credential_status(state: St<'_>, site_id: String, target_id: String) -> Value {
+    let root = state.site_root(&site_id).unwrap_or_default();
+    let pw = credentials::secret_location(&root, &credentials::account_host_password(&target_id));
+    let pp = credentials::secret_location(&root, &credentials::account_host_passphrase(&target_id));
+    json!({ "password_saved": pw.is_some(), "password_location": pw, "passphrase_saved": pp.is_some(), "passphrase_location": pp })
+}
+
+/// Store host password / key passphrase for a target in the site credential vault (or Keychain).
+#[tauri::command]
+pub fn save_target_credentials(state: St<'_>, site_id: String, target_id: String, password: Option<String>, passphrase: Option<String>, use_keychain: Option<bool>) -> Result<Value, String> {
+    let root = state.site_root(&site_id).ok_or("site not found")?;
+    let kc = use_keychain.unwrap_or(false);
+    if let Some(pw) = password.filter(|s| !s.is_empty()) {
+        credentials::set_secret(&root, &credentials::account_host_password(&target_id), &pw, kc).map_err(err)?;
+    }
+    if let Some(pp) = passphrase.filter(|s| !s.is_empty()) {
+        credentials::set_secret(&root, &credentials::account_host_passphrase(&target_id), &pp, kc).map_err(err)?;
+    }
+    let pw = credentials::secret_location(&root, &credentials::account_host_password(&target_id));
+    let pp = credentials::secret_location(&root, &credentials::account_host_passphrase(&target_id));
+    Ok(json!({ "password_saved": pw.is_some(), "password_location": pw, "passphrase_saved": pp.is_some(), "passphrase_location": pp }))
+}
+
+#[tauri::command]
+pub fn test_target_connection(state: St<'_>, site_id: Option<String>, target: PublishTarget, password: Option<String>) -> Result<String, String> {
+    let root = site_id.as_deref().and_then(|id| state.site_root(id));
+    match &target.kind {
+        TargetKind::Host(h) => {
+            if h.uses_key() {
+                let key = PathBuf::from(h.ssh_key_path.clone().unwrap_or_default());
+                return sftp::test_connection(h, None, Some(&key)).map_err(err);
+            }
+            let mut pw = password.filter(|p| !p.is_empty());
+            if pw.is_none() {
+                if let Some(r) = &root {
+                    pw = credentials::get_secret(r, &credentials::account_host_password(&target.id)).map_err(err)?.filter(|p| !p.is_empty());
+                }
+            }
+            sftp::test_connection(h, pw.as_deref(), None).map_err(err)
+        }
+        TargetKind::GitHubPages(g) => {
+            let token = match &root {
+                Some(r) => github_token_for(r, site_id.as_deref().unwrap_or(""))?.ok_or("not signed in to GitHub")?,
+                None => github::load_github_token().map_err(err)?.ok_or("not signed in to GitHub")?,
+            };
+            github::github_api("GET", &format!("/repos/{}", g.repo), &token).map_err(err)?;
+            Ok(format!("Connected to {}", g.repo))
+        }
+        TargetKind::LocalDirectory(l) => {
+            let r = root.ok_or("site not found")?;
+            let dest = local_dir::destination_dir(&r, l).map_err(err)?;
+            Ok(format!("Local folder ready: {}", dest.display()))
+        }
+        TargetKind::ExternalBuild(_) => Ok("External build needs no connection — it only reminds you that your external CI builds after the source push".into()),
+    }
+}
+
+#[derive(Clone, Default)]
+struct HostCreds {
+    password: Option<String>,
+    passphrase: Option<String>,
+    key_path: Option<String>,
+}
+
+fn host_creds(root: &Path, target: &PublishTarget, h: &sftp::HostTarget) -> HostCreds {
+    if h.uses_key() {
+        HostCreds {
+            password: None,
+            passphrase: credentials::get_secret(root, &credentials::account_host_passphrase(&target.id)).ok().flatten(),
+            key_path: h.ssh_key_path.clone(),
+        }
+    } else {
+        HostCreds {
+            password: credentials::get_secret(root, &credentials::account_host_password(&target.id)).ok().flatten(),
+            passphrase: None,
+            key_path: None,
+        }
+    }
+}
+
+/// Build the site into `.hugokit/build/<target_id>` with the target's Public URL as baseURL.
+fn build_for_target(root: &Path, settings: &SiteSettings, target_id: &str, public_url: Option<&str>) -> Result<PathBuf, String> {
+    let safe_id: String = target_id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    let rel = format!(".hugokit/build/{safe_id}");
+    let out_dir = root.join(&rel);
+    if out_dir.exists() { fs::remove_dir_all(&out_dir).map_err(err)?; }
+    fs::create_dir_all(&out_dir).map_err(err)?;
+    let _ = crate::hugo::install::ensure_sass_for_site(root);
+    let mut opts = settings.build.clone();
+    if let Some(u) = public_url.filter(|u| !u.trim().is_empty()) { opts.base_url = Some(u.to_string()); }
+    opts.destination = Some(rel.clone());
+    let args = crate::hugo::command::build_args(&opts).map_err(err)?;
+    let hugo = detect::detect_hugo().ok_or("Hugo not found")?;
+    let out = SysCommand::new(&hugo.path)
+        .current_dir(root)
+        .args(&args)
+        .env("PATH", crate::hugo::command::path_with_hugo_dir(&hugo.path))
+        .output()
+        .map_err(err)?;
+    if !out.status.success() {
+        let msg: String = String::from_utf8_lossy(&out.stderr).chars().take(500).collect();
+        return Err(format!("Hugo build failed: {msg}"));
+    }
+    Ok(out_dir)
+}
+
+fn target_result(t: &PublishTarget, ok: bool, steps: Vec<String>, message: String, live_ok: Option<bool>, error: Option<String>) -> Value {
+    json!({
+        "id": t.id, "name": t.display_name(), "kind": t.kind_label(),
+        "ok": ok, "steps": steps, "message": message, "live_ok": live_ok, "error": error,
+    })
+}
+
+/// Run one destination. No status bookkeeping here (the caller records it).
+fn execute_target(root: &Path, site_id: &str, settings: &SiteSettings, t: &PublishTarget) -> Value {
+    match &t.kind {
+        TargetKind::ExternalBuild(e) => {
+            if !settings.source_push.enabled {
+                return target_result(t, false, vec![], String::new(), None, Some("External build requires \"Push source files to Git remote\" — turn it on under Publishing › Source management".into()));
+            }
+            let live = e.public_url.as_deref().filter(|u| !u.trim().is_empty()).and_then(github::check_live);
+            target_result(t, true, vec!["No action needed — external CI builds after the source push".into()], "Reminder shown · external CI builds from the pushed source".into(), live, None)
+        }
+        TargetKind::Host(h) => {
+            let mut steps = vec!["Built site on this Mac".to_string()];
+            let build_dir = match build_for_target(root, settings, &t.id, h.public_url.as_deref()) {
+                Ok(d) => d,
+                Err(e) => return target_result(t, false, steps, String::new(), None, Some(e)),
+            };
+            let creds = host_creds(root, t, h);
+            let transport = sftp::SystemTransport {
+                target: h.clone(),
+                password: creds.password,
+                key_path: creds.key_path.map(PathBuf::from),
+                passphrase: creds.passphrase,
+            };
+            let mut m = sftp::load_target_manifest(root, &t.id);
+            match sftp::publish_with_transport(&transport, &mut m, h, &build_dir) {
+                Ok(summary) => {
+                    if let Err(e) = sftp::persist_manifest(root, &t.id, &m) { return target_result(t, false, steps, String::new(), None, Some(e.to_string())); }
+                    steps.push(format!("Uploaded {} · deleted {}", summary.uploaded, summary.deleted));
+                    if !summary.failed_deletes.is_empty() { steps.push(format!("{} delete(s) failed — will retry next time", summary.failed_deletes.len())); }
+                    target_result(t, true, steps, format!("Uploaded {} file(s)", summary.uploaded), summary.live_ok, None)
+                }
+                Err(e) => target_result(t, false, steps, String::new(), None, Some(e.to_string())),
+            }
+        }
+        TargetKind::LocalDirectory(l) => {
+            let mut steps = vec!["Built site on this Mac".to_string()];
+            let build_dir = match build_for_target(root, settings, &t.id, l.public_url.as_deref()) {
+                Ok(d) => d,
+                Err(e) => return target_result(t, false, steps, String::new(), None, Some(e)),
+            };
+            match local_dir::publish(root, &t.id, l, &build_dir) {
+                Ok(summary) => {
+                    steps.push(summary.message.clone());
+                    target_result(t, true, steps, summary.message, summary.live_ok, None)
+                }
+                Err(e) => target_result(t, false, steps, String::new(), None, Some(e.to_string())),
+            }
+        }
+        TargetKind::GitHubPages(g) => {
+            let token = match github_token_for(root, site_id) {
+                Ok(tok) => tok,
+                Err(e) => return target_result(t, false, vec![], String::new(), None, Some(e)),
+            };
+            // prepare_and_publish: git init/origin/.gitignore/baseURL/workflow/Pages + build or push.
+            match github::prepare_and_publish_github_pages(root, g, token.as_deref()) {
+                Ok(res) => target_result(t, res.ok, res.steps, res.message.clone(), res.live_ok, if res.ok { None } else { Some(res.message) }),
+                Err(e) => target_result(t, false, vec![], String::new(), None, Some(err(e))),
+            }
+        }
+    }
+}
+
+fn check_errors(report: &CheckReport) -> Vec<String> {
+    report.findings.iter().filter(|f| f.severity == crate::check::health::Severity::Error).map(|f| format!("{}: {}", f.title, f.detail)).collect()
+}
+
+fn selected_targets(settings: &SiteSettings, target_ids: &[String]) -> Vec<PublishTarget> {
+    let mut out = Vec::new();
+    for id in target_ids {
+        if let Some(t) = settings.targets.iter().find(|t| &t.id == id) {
+            if !out.iter().any(|x: &PublishTarget| x.id == t.id) { out.push(t.clone()); }
+        }
+    }
+    out
+}
+
+fn is_actions_target(t: &PublishTarget) -> bool {
+    matches!(&t.kind, TargetKind::GitHubPages(g) if g.strategy == GitHubStrategy::GitHubActions)
+}
+
+/// Changes preview for one publish run: Check result, source changes (what gets committed /
+/// pushed) and per-destination output changes. Nothing is written or sent.
+#[tauri::command]
+pub fn plan_publish_cmd(state: St<'_>, site_id: String, target_ids: Vec<String>) -> Result<Value, String> {
+    let root = state.site_root(&site_id).ok_or("site not found")?;
+    let settings = state.site_settings(&site_id);
+    let targets = selected_targets(&settings, &target_ids);
+    if targets.is_empty() { return Err("No publish destination selected".into()); }
+    let _ = install::ensure_sass_for_site(&root);
+    let report = run_check(&root, &settings.build).map_err(err)?;
+    let errors = check_errors(&report);
+    let check_dir = crate::check::build::output_dir(&root);
+    let source = gitops::source_changes(&root);
+    let (repo, branch) = gitops::resolve_repo_branch(&root, &settings.source_push.repo, &settings.source_push.branch);
+    let mut items = Vec::new();
+    for t in &targets {
+        let mut item = json!({ "id": t.id, "name": t.display_name(), "kind": t.kind_label() });
+        match &t.kind {
+            TargetKind::Host(h) => match sftp::changes_for(&root, &t.id, h, &check_dir) {
+                Ok(c) => item["changes"] = json!(c),
+                Err(e) => item["error"] = json!(e.to_string()),
+            },
+            TargetKind::LocalDirectory(l) => {
+                item["changes"] = json!(local_dir::changes_for(&root, &t.id, l, &check_dir).unwrap_or_default());
+                item["path"] = json!(l.path);
+            }
+            TargetKind::GitHubPages(g) => {
+                item["changes"] = json!(source);
+                item["strategy"] = json!(g.strategy);
+                item["repo"] = json!(g.repo);
+                item["branch"] = json!(g.branch);
+            }
+            TargetKind::ExternalBuild(e) => {
+                item["reminder"] = json!("External build performs no build and no upload: after the source push your external CI (e.g. Vercel) builds the site. HugoKit only reminds you.");
+                item["public_url"] = json!(e.public_url);
+                if !settings.source_push.enabled {
+                    item["error"] = json!("External build needs \"Push source files to Git remote\" turned on first");
+                }
+            }
+        }
+        items.push(item);
+    }
+    Ok(json!({
+        "check": { "ok": errors.is_empty(), "errors": errors },
+        "source": {
+            "changes": source,
+            "has_git": root.join(".git").exists(),
+            "push_enabled": settings.source_push.enabled,
+            "repo": repo,
+            "branch": branch,
+            "push_handled_by_actions": targets.iter().any(is_actions_target),
+        },
+        "targets": items,
+        "show_changes": state.app_settings().show_changes_before_publishing,
+    }))
+}
+
+/// Execute a publish run: Check → local commit → (source push if enabled) → destinations.
+/// Any error in the source push aborts the whole run before a single destination runs.
+fn run_publish_inner(state: &AppState, site_id: &str, target_ids: &[String]) -> Result<Value, String> {
+    let root = state.site_root(site_id).ok_or("site not found")?;
+    let settings = state.site_settings(site_id);
+    let targets = selected_targets(&settings, target_ids);
+    if targets.is_empty() { return Err("No publish destination selected".into()); }
+    gitops::require_git().map_err(err)?;
+    crate::publish::cancel::begin();
+    let _ = install::ensure_sass_for_site(&root);
+    let report = run_check(&root, &settings.build).map_err(err)?;
+    let errors = check_errors(&report);
+    if !errors.is_empty() {
+        return Ok(json!({ "ok": false, "blocked": true, "check_errors": errors, "source": null, "targets": [] }));
+    }
+    let msg = format!("Publish · {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
+    let (_made, commit_message) = match gitops::commit_local(&root, &msg) {
+        Ok(v) => v,
+        Err(e) => return Ok(json!({ "ok": false, "blocked": false, "source": { "commit_ok": false, "commit_message": e.to_string(), "push_status": "skipped", "push_message": "" }, "targets": [] })),
+    };
+    let mut push_status = "skipped";
+    let push_message: String;
+    let skip_for_actions = targets.iter().any(is_actions_target);
+    if settings.source_push.enabled {
+        if skip_for_actions {
+            push_status = "handled_by_actions";
+            push_message = "The GitHub Actions destination pushes the source itself".into();
+        } else {
+            let (repo, branch) = gitops::resolve_repo_branch(&root, &settings.source_push.repo, &settings.source_push.branch);
+            let auth = site_git_auth_for(&root, site_id, &settings.source_push);
+            match gitops::push_source(&root, &repo, &branch, &auth) {
+                Ok(out) => {
+                    push_status = "pushed";
+                    push_message = if out.trim().is_empty() { format!("Pushed to {repo} ({branch})") } else { out };
+                }
+                Err(e) => {
+                    let em = e.to_string();
+                    for t in &targets {
+                        let summary = "Aborted: source push failed".to_string();
+                        state.update_site_settings(site_id, |s| { if let Some(tt) = s.targets.iter_mut().find(|x| x.id == t.id) { tt.last_status = Some(summary.clone()); } });
+                    }
+                    platform::notify_publish(state, false, &format!("Source push ({repo})"), "failed");
+                    return Ok(json!({ "ok": false, "blocked": false, "source": { "commit_ok": true, "commit_message": commit_message, "push_status": "failed", "push_message": em }, "targets": [] }));
+                }
+            }
+        }
+    } else {
+        push_message = "Source push is off — source was only committed locally".into();
+    }
+    let mut results = Vec::new();
+    for t in &targets {
+        let r = execute_target(&root, site_id, &settings, t);
+        let ok = r["ok"].as_bool().unwrap_or(false);
+        let summary = if ok {
+            r["message"].as_str().unwrap_or("Published").to_string()
+        } else {
+            format!("Failed: {}", r["error"].as_str().unwrap_or("unknown error")).chars().take(160).collect::<String>()
+        };
+        state.update_site_settings(site_id, |s| {
+            if let Some(tt) = s.targets.iter_mut().find(|x| x.id == t.id) {
+                tt.last_status = Some(summary.clone());
+                if ok { tt.last_published_at = Some(chrono::Utc::now().to_rfc3339()); }
+            }
+        });
+        platform::notify_publish(state, ok, &format!("{} ({})", t.display_name(), t.kind_label()), &summary);
+        results.push(r);
+    }
+    let all_ok = results.iter().all(|r| r["ok"].as_bool().unwrap_or(false));
+    Ok(json!({
+        "ok": all_ok,
+        "blocked": false,
+        "source": { "commit_ok": true, "commit_message": commit_message, "push_status": push_status, "push_message": push_message },
+        "targets": results,
+    }))
+}
+
+#[tauri::command]
+pub fn run_publish_cmd(state: St<'_>, site_id: String, target_ids: Vec<String>) -> Result<Value, String> {
+    run_publish_inner(&state, &site_id, &target_ids)
+}
+
+/// Legacy single-target publish (kept for compatibility): goes through the same run pipeline.
+#[tauri::command]
+pub fn publish_target_cmd(state: St<'_>, site_id: String, target_id: String, password: Option<String>) -> Result<Value, String> {
+    if let Some(pw) = password.filter(|p| !p.is_empty()) {
+        if let Some(root) = state.site_root(&site_id) {
+            let _ = credentials::set_secret(&root, &credentials::account_host_password(&target_id), &pw, false);
+        }
+    }
+    run_publish_inner(&state, &site_id, &[target_id])
+}
+
 #[tauri::command]
 pub fn cancel_publish_cmd() -> Value {
     crate::publish::cancel::cancel();
@@ -768,55 +1118,106 @@ pub fn plan_changes_cmd(state: St<'_>, site_id: String, target_id: String, build
     let root = state.site_root(&site_id).ok_or("site not found")?;
     let settings = state.site_settings(&site_id);
     let target = settings.targets.iter().find(|t| t.id == target_id).ok_or("target not found")?;
-    let build = PathBuf::from(build_dir.unwrap_or_else(|| root.join(".hugokit").join("check").to_string_lossy().to_string()));
+    let build = PathBuf::from(build_dir.unwrap_or_else(|| crate::check::build::output_dir(&root).to_string_lossy().to_string()));
     match &target.kind {
         TargetKind::Host(h) => sftp::changes_for(&root, &target_id, h, &build).map_err(err),
-        TargetKind::GitHubPages(_) => {
-            // Source changes since last commit.
-            let out = SysCommand::new("git").current_dir(&root).args(["status", "--porcelain"]).output().map_err(err)?;
-            Ok(String::from_utf8_lossy(&out.stdout).lines().map(|l| manifest::Change {
-                path: l.get(3..).unwrap_or(l).to_string(),
-                action: manifest::ChangeAction::Add,
-                size: 0,
-            }).collect())
-        }
+        TargetKind::LocalDirectory(l) => local_dir::changes_for(&root, &target_id, l, &build).map_err(err),
+        TargetKind::GitHubPages(_) | TargetKind::ExternalBuild(_) => Ok(gitops::source_changes(&root)),
     }
 }
 
 #[tauri::command]
 pub async fn publish_all_cmd(state: St<'_>, site_id: String) -> Result<Value, String> {
-    let app_state = state.inner().clone();
-    let targets = active_targets(&app_state.site_settings(&site_id).targets);
-    if targets.is_empty() {
-        return Ok(json!({ "targets": [] }));
+    let settings = state.site_settings(&site_id);
+    let ids: Vec<String> = settings.targets.iter().filter(|t| !t.paused).map(|t| t.id.clone()).collect();
+    run_publish_inner(&state, &site_id, &ids)
+}
+
+/// Diagnose a candidate site directory (run in the background as soon as the folder is
+/// chosen in the Add Site form). Lists problems with fix suggestions and suggested config
+/// values; never blocks adding the site.
+#[tauri::command]
+pub fn diagnose_site_dir(path: String) -> Value {
+    let root = PathBuf::from(path.trim());
+    let mut findings: Vec<Value> = Vec::new();
+    let mut push = |level: &str, message: &str, suggestion: Option<&str>, suggested_config: Option<&str>| {
+        findings.push(json!({ "level": level, "message": message, "suggestion": suggestion, "suggested_config": suggested_config }));
+    };
+    if !root.is_dir() {
+        push("error", &format!("Folder not found: {}", root.display()), Some("Choose the folder that contains your Hugo site"), None);
+        return json!({ "path": root.to_string_lossy(), "ok": false, "findings": findings });
     }
-    crate::publish::cancel::begin();
-    let results = tauri::async_runtime::spawn_blocking(move || {
-        std::thread::scope(|scope| {
-            let handles: Vec<_> = targets
-                .iter()
-                .map(|t| {
-                    let st: &AppState = &app_state;
-                    let sid = site_id.as_str();
-                    scope.spawn(move || {
-                        let r = publish_and_record(st, sid, t, None);
-                        (t.id.clone(), r)
-                    })
-                })
-                .collect();
-            handles
-                .into_iter()
-                .map(|h| match h.join() {
-                    Ok((id, Ok(v))) => json!({ "target": id, "ok": true, "result": v }),
-                    Ok((id, Err(e))) => json!({ "target": id, "ok": false, "error": e }),
-                    Err(_) => json!({ "target": "unknown", "ok": false, "error": "publish thread panicked" }),
-                })
-                .collect::<Vec<Value>>()
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?;
-    Ok(json!({ "targets": results }))
+    let validation = site::validate_site(&root);
+    let mut summary = json!({});
+    match &validation.config {
+        None => {
+            push("error", "No Hugo configuration found (hugo.toml / hugo.yaml / hugo.json / config.* or a config/ directory)", Some("Pick the folder that holds your Hugo site, or create a new site here"), Some("baseURL = \"https://example.com/\"\ntitle = \"My Site\"\nlanguageCode = \"zh-CN\""));
+        }
+        Some(cfg) => {
+            push("info", &format!("Hugo configuration recognised: {}", cfg.relative), None, None);
+            summary["config"] = json!(cfg.relative);
+            if let Ok(doc) = edit::load_config(&root) {
+                let base = doc.parsed.get("baseURL").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                if base.trim().is_empty() {
+                    push("warning", "baseURL is missing — published links and feeds will be wrong", Some("Add a baseURL to your Hugo configuration"), Some("baseURL = \"https://example.com/\""));
+                } else if base.contains("localhost") || base.contains("127.0.0.1") {
+                    push("warning", &format!("baseURL points to a local address ({base})"), Some("Use the address where the site will actually be served"), Some("baseURL = \"https://example.com/\""));
+                } else {
+                    push("info", &format!("baseURL: {base}"), None, None);
+                }
+                summary["base_url"] = json!(base);
+                let theme = doc.parsed.get("theme").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                summary["theme"] = json!(theme);
+                if theme.is_empty() {
+                    if !root.join("layouts").is_dir() {
+                        push("warning", "No theme configured and no layouts/ folder — Hugo has nothing to render", Some("Set a theme or add layouts"), Some("theme = \"<theme-name>\""));
+                    }
+                } else if !root.join("themes").join(&theme).is_dir() {
+                    let available: Vec<String> = fs::read_dir(root.join("themes")).ok().map(|rd| rd.flatten().filter(|e| e.path().is_dir()).filter_map(|e| e.file_name().into_string().ok()).collect()).unwrap_or_default();
+                    let hint = if available.is_empty() { format!("Theme \"{theme}\" is not installed under themes/. Install it (git submodule / hugo mod) or set an existing theme") } else { format!("Theme \"{theme}\" is not installed under themes/ — available: {}", available.join(", ")) };
+                    let suggested = if available.is_empty() { format!("theme = \"{theme}\"") } else { format!("theme = \"{}\"", available[0]) };
+                    push("error", &hint, Some("Install the theme under themes/ or change theme in the config"), Some(&suggested));
+                } else {
+                    push("info", &format!("Theme found: themes/{theme}"), None, None);
+                }
+            }
+        }
+    }
+    let hugo = detect::detect_hugo();
+    match &hugo {
+        Some(h) => { push("info", &format!("Hugo {} at {}", h.version, h.path), None, None); summary["hugo"] = json!(h.version); }
+        None => push("error", "Hugo is not installed", Some("Install Hugo (brew install hugo), then re-check"), None),
+    }
+    let git = gitops::detect_git();
+    if git.found {
+        push("info", &format!("Git {} at {}", git.version.trim_start_matches("git version "), git.path), None, None);
+        summary["git"] = json!(git.version);
+    } else {
+        push("warning", "Git is not installed — publishing will be blocked until it is", Some("Run `xcode-select --install` in Terminal"), None);
+    }
+    if root.join(".git").exists() {
+        let origin = SysCommand::new("git").current_dir(&root).args(["remote", "get-url", "origin"]).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+        match &origin {
+            Some(o) if !o.is_empty() => push("info", &format!("Git repository detected · origin {o}"), None, None),
+            _ => push("warning", "Git repository detected but it has no origin remote", Some("Add one with `git remote add origin <url>` if you plan to push source files"), None),
+        }
+        summary["origin"] = json!(origin);
+    } else {
+        push("warning", "Not a Git repository yet — publishing will initialise one and commit your source files", Some("Nothing to do now; publish once or run `git init` yourself"), None);
+    }
+    if validation.config.is_some() && hugo.is_some() {
+        let smoke = crate::check::build::build_isolated(&root, &BuildOptions::default());
+        match smoke {
+            Ok(out) if out.success => push("info", &format!("Test build succeeded in {:.2}s", out.duration_secs), None, None),
+            Ok(out) => {
+                let detail: String = format!("{}{}", out.stderr, out.stdout).lines().filter(|l| !l.trim().is_empty()).rev().take(3).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" · ");
+                push("error", &format!("Test build failed: {}", detail.chars().take(300).collect::<String>()), Some("Fix the build error above, then re-check"), None);
+            }
+            Err(e) => push("error", &format!("Test build could not run: {e}"), None, None),
+        }
+    }
+    let has_error = findings.iter().any(|f| f["level"] == "error");
+    json!({ "path": root.to_string_lossy(), "ok": !has_error, "findings": findings, "summary": summary })
 }
 
 #[tauri::command]
@@ -1181,4 +1582,43 @@ pub fn quick_look_media(state: St<'_>, site_id: String, path: String) -> Result<
         .spawn()
         .map_err(err)?;
     Ok(())
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diagnose_site_dir_lists_problems_with_suggested_config_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // A Hugo config without baseURL or theme and without layouts.
+        fs::write(root.join("hugo.toml"), "title = \"Broken\"\n").unwrap();
+        let d = diagnose_site_dir(root.to_string_lossy().to_string());
+        let findings = d["findings"].as_array().unwrap();
+        assert!(findings.iter().any(|f| f["level"] == "warning"), "warnings expected: {findings:?}");
+        let text = serde_json::to_string(findings).unwrap();
+        assert!(text.contains("baseURL is missing"), "{text}");
+        assert!(text.contains("baseURL = \\\"https://example.com/\\\""), "suggested baseURL config missing: {text}");
+        assert!(text.contains("No theme configured"), "{text}");
+        assert!(text.contains("theme = \\\"<theme-name>\\\""), "suggested theme config missing: {text}");
+        assert!(text.contains("Hugo configuration recognised: hugo.toml"), "{text}");
+    }
+
+    #[test]
+    fn diagnose_site_dir_reports_missing_or_non_hugo_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("nope");
+        let d = diagnose_site_dir(missing.to_string_lossy().to_string());
+        assert_eq!(d["ok"], false);
+        assert!(serde_json::to_string(&d["findings"]).unwrap().contains("Folder not found"));
+        let empty = dir.path().join("empty");
+        fs::create_dir_all(&empty).unwrap();
+        let d = diagnose_site_dir(empty.to_string_lossy().to_string());
+        assert_eq!(d["ok"], false);
+        let text = serde_json::to_string(&d["findings"]).unwrap();
+        assert!(text.contains("No Hugo configuration found"), "{text}");
+        assert!(text.contains("baseURL ="), "should suggest a starter config: {text}");
+    }
 }

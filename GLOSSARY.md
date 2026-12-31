@@ -5,6 +5,8 @@
 | 术语 | 定义 |
 |---|---|
 | Site（站点） | 磁盘上一个含 Hugo 配置文件的目录；是 HugoKit 管理的最小单位。配置可为 `hugo.toml/yaml/yml/json`、`config.toml/yaml/yml/json` 或 `config/` 目录。 |
+| Site Directory（站点目录） | 添加站点时表单中选择的保存目录，即该站点的容器（Hugo 项目根）；应用侧数据统一收在其下的 `.hugokit/`（site.json、credentials.enc、build/、manifests/、snapshots/）。 |
+| Source Push（源码推送） | 站点级开关，默认关；开启后每次发布在本地 git 提交之后把源文件推送到指定仓库与分支。 |
 | Hugo Binary | 实际执行的 `hugo` 可执行文件；可为 homebrew、系统路径或 HugoKit 安装的 extended 版本。 |
 | Hugo Extended | 支持内置 LibSass 编译 SCSS 的 Hugo 发行版，HugoKit 自动安装的目标版本。 |
 | Dart Sass | 外部 Sass 编译器；站点需要且本机缺失时由 HugoKit 下载验证副本并置于 Hugo 同目录。 |
@@ -20,11 +22,14 @@
 | Preflight（发布前检查） | 发布流程的第一步，等价于以目标环境执行的 Check；Error 阻断发布。 |
 | Finding | 一条检查结果，级别为 `error` / `warning` / `note`。 |
 | Fix Preview | 自动修复前展示的逐文件行级 diff，用户 Apply 后才写入。 |
-| Target（发布目标） | 一个站点的发布目的地：GitHub Pages 或 FTP/SFTP；一个站点可有多个 Target。 |
+| Target（发布目标） | 一个站点的构建产物发布目的地：FTP/SFTP、本地目录或 GitHub Pages；上传目的地可有多个（GitHub Pages 至多一个），外部构建是提醒项、不是上传目的地。 |
 | GitHub Actions Strategy | 提交源码并由 GitHub Actions 构建发布的策略。 |
 | Built Site Branch Strategy | 本机构建并将结果推送到 `gh-pages` 分支的策略。 |
+| Publish Type（发布类型） | 「源码管理 × 产物发布」两轴中的产物轴，三种方式：上传构建产物（FTP/SFTP、本地目录）、外部构建（仅提醒）、GitHub Pages（配置 Pages 服务）。 |
+| Credential Store（凭据存储） | 凭据的落盘方式：默认以密文保存在该站点自己的配置文件中，逐条可选择改存 macOS 钥匙串；明文不得进入受版本控制的文件或日志。 |
+| External Build（外部构建） | 构建产物发布方式之一：HugoKit 不构建也不上传，只提醒用户——源码推送后由外部 CI（如 Vercel）自行构建部署；不改写站点 baseURL、不生成 workflow。 |
+| Git Client（Git 客户端） | 系统安装的 `git` 可执行文件；HugoKit 调它做源码版本管理与推送，设置中探测其路径与版本。 |
 | Sync Manifest | `.hugokit/ftp-manifest-*.json`，记录上次发往某 FTP/SFTP 目标的文件 SHA-256 与目标坐标，用于增量同步。 |
-| Publishing Setup | 为尚无 Target 的站点配置首个 Target 的向导。 |
 | Template Preview | 以项目 `layouts/` 与主题 `layouts/` 合并树选择模板，用真实页面渲染的预览面板。 |
 | Inspector | 页面编辑器旁的元数据/版本/资源/反向链接检查器。 |
 | Backlinks（反向链接） | 指向当前页面的其他页面及其行号，来源限于 `ref`/`relref` 短代码与指向内容文件的相对 Markdown 链接。 |

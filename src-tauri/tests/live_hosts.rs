@@ -97,8 +97,8 @@ fn publishes_incrementally_to_a_real_sftp_server() {
     let remote_root = PathBuf::from(required("HUGOKIT_LIVE_SFTP_DISK"));
     let remote_path = env::var("HUGOKIT_LIVE_SFTP_REMOTE").unwrap_or_else(|_| "/www".into());
 
-    let target = HostTarget { protocol: Protocol::Sftp, host: "127.0.0.1".into(), port, user: user.clone(), remote_path: remote_path.clone(), public_url: None };
-    let transport = SystemTransport { target: target.clone(), password: None, key_path: Some(key.clone()) };
+    let target = HostTarget { protocol: Protocol::Sftp, host: "127.0.0.1".into(), port, user: user.clone(), remote_path: remote_path.clone(), public_url: None, auth: String::new(), ssh_key_path: None };
+    let transport = SystemTransport { target: target.clone(), password: None, key_path: Some(key.clone()), passphrase: None };
 
     // The app's connection test runs `pwd` through the same sftp path.
     let msg = test_connection(&target, None, Some(key.as_path())).unwrap();
@@ -124,8 +124,8 @@ fn publishes_incrementally_to_a_real_ftps_server() {
     let ca = required("CURL_CA_BUNDLE");
     assert!(Path::new(&ca).is_file(), "CURL_CA_BUNDLE does not point at a file: {ca}");
 
-    let target = HostTarget { protocol: Protocol::Ftp, host: "127.0.0.1".into(), port, user: user.clone(), remote_path: remote_path.clone(), public_url: None };
-    let transport = SystemTransport { target: target.clone(), password: Some(pass.clone()), key_path: None };
+    let target = HostTarget { protocol: Protocol::Ftp, host: "127.0.0.1".into(), port, user: user.clone(), remote_path: remote_path.clone(), public_url: None, auth: String::new(), ssh_key_path: None };
+    let transport = SystemTransport { target: target.clone(), password: Some(pass.clone()), key_path: None, passphrase: None };
 
     let msg = test_connection(&target, Some(&pass), None).unwrap();
     assert_eq!(msg, format!("Connected to {user}@127.0.0.1"));
@@ -144,7 +144,7 @@ fn publishes_incrementally_to_a_real_ftps_server() {
 
     let mut bulk = SyncManifest::default();
     let bulk_target = HostTarget { remote_path: format!("{remote_path}/bulk"), ..target.clone() };
-    let bulk_transport = SystemTransport { target: bulk_target.clone(), password: Some(pass.clone()), key_path: None };
+    let bulk_transport = SystemTransport { target: bulk_target.clone(), password: Some(pass.clone()), key_path: None, passphrase: None };
     for i in 0..53 {
         write(&build, &format!("sections/{:02}/p{}.html", i % 7, i), &format!("page {i}"));
     }

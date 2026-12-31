@@ -1,4 +1,4 @@
-use std::fs;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -25,6 +25,18 @@ pub struct HostTarget {
     pub user: String,
     pub remote_path: String,
     pub public_url: Option<String>,
+    /// SFTP authentication mode: `password` (default when empty) or `key`.
+    #[serde(default)]
+    pub auth: String,
+    /// Non-secret path of the SSH private key when `auth == "key"`.
+    #[serde(default)]
+    pub ssh_key_path: Option<String>,
+}
+
+impl HostTarget {
+    pub fn uses_key(&self) -> bool {
+        self.auth == "key" && self.ssh_key_path.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false)
+    }
 }
 
 impl HostTarget {
@@ -179,6 +191,8 @@ pub struct SystemTransport {
     pub target: HostTarget,
     pub password: Option<String>,
     pub key_path: Option<PathBuf>,
+    /// Passphrase for `key_path`, fed through an askpass helper when present.
+    pub passphrase: Option<String>,
 }
 
 impl SystemTransport {
@@ -197,6 +211,14 @@ impl SystemTransport {
         if let Some(key) = &self.key_path {
             cmd.args(["-i", key.to_str().unwrap_or("")]);
         }
+        if let Some(pass) = &self.passphrase {
+            if let Ok(script) = write_askpass_script() {
+                cmd.env("SSH_ASKPASS", script.to_string_lossy().to_string());
+                cmd.env("SSH_ASKPASS_REQUIRE", "force");
+                cmd.env("DISPLAY", ":0");
+                cmd.env("HUGOKIT_SSH_PASSPHRASE", pass);
+            }
+        }
         // Trust-on-first-use keys for publishing hosts live in the app's own data directory,
         // never in the user's ~/.ssh/known_hosts. The path contains a space ("Application
         // Support"), hence the quotes inside the -o argument.
@@ -208,6 +230,17 @@ impl SystemTransport {
         cmd.args(["-P", &self.target.port.to_string(), "-o", "BatchMode=no", "-o", "StrictHostKeyChecking=accept-new", "-o", &known_opt, "-b", batch_file.to_str().unwrap_or(""), &dest_arg]);
         Ok(cmd)
     }
+}
+
+/// Askpass helper that reads the passphrase from the environment (never argv/files).
+fn write_askpass_script() -> Result<PathBuf> {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::temp_dir().join(format!("hugokit-sftp-askpass-{}.sh", std::process::id()));
+    let mut f = File::create(&path)?;
+    f.write_all(b"#!/bin/sh\nprintf '%s\\n' \"$HUGOKIT_SSH_PASSPHRASE\"\n")?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+    Ok(path)
 }
 
 impl Transport for SystemTransport {
@@ -428,7 +461,7 @@ impl SystemTransport {
 pub fn test_connection(target: &HostTarget, password: Option<&str>, key_path: Option<&Path>) -> Result<String> {
     match target.protocol {
         Protocol::Sftp => {
-            let transport = SystemTransport { target: target.clone(), password: password.map(String::from), key_path: key_path.map(Path::to_path_buf) };
+            let transport = SystemTransport { target: target.clone(), password: password.map(String::from), key_path: key_path.map(Path::to_path_buf), passphrase: None };
             transport.run_sftp_batch("pwd\n")?;
             Ok(format!("Connected to {}@{}", target.user, target.host))
         }
@@ -477,7 +510,7 @@ mod tests {
     }
 
     fn target() -> HostTarget {
-        HostTarget { protocol: Protocol::Sftp, host: "h".into(), port: 22, user: "u".into(), remote_path: "/www".into(), public_url: None }
+        HostTarget { protocol: Protocol::Sftp, host: "h".into(), port: 22, user: "u".into(), remote_path: "/www".into(), public_url: None, auth: String::new(), ssh_key_path: None }
     }
 
     #[test]

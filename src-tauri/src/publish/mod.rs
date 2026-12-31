@@ -1,5 +1,6 @@
 pub mod cancel;
 pub mod github;
+pub mod local_dir;
 pub mod manifest;
 pub mod sftp;
 
@@ -8,11 +9,43 @@ use serde::{Deserialize, Serialize};
 use crate::domain::Result;
 use crate::publish::github::{GitHubPagesTarget, PublishResult};
 
+/// Site-level source-push axis (ADR-0005 axis one): whether publishing also pushes the
+/// source files to a Git remote. Off by default; the repo defaults to the site's origin.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct SourcePushSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub repo: String,
+    #[serde(default)]
+    pub branch: String,
+    /// Non-secret path of a site-specific SSH private key (passphrase stays in credentials).
+    #[serde(default)]
+    pub ssh_key_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct LocalDirectoryTarget {
+    /// Absolute directory the built site is synced into.
+    pub path: String,
+    #[serde(default)]
+    pub public_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ExternalBuildTarget {
+    #[serde(default)]
+    pub public_url: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind")]
 pub enum TargetKind {
     GitHubPages(GitHubPagesTarget),
     Host(sftp::HostTarget),
+    LocalDirectory(LocalDirectoryTarget),
+    /// Reminder-only destination: no build, no upload, no file changes.
+    ExternalBuild(ExternalBuildTarget),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -33,7 +66,22 @@ impl PublishTarget {
         match &self.kind {
             TargetKind::GitHubPages(g) => Some(g.base_url.clone()),
             TargetKind::Host(h) => h.public_url.clone(),
+            TargetKind::LocalDirectory(l) => l.public_url.clone(),
+            TargetKind::ExternalBuild(e) => e.public_url.clone(),
         }
+    }
+    /// Short label for results and notifications.
+    pub fn kind_label(&self) -> &'static str {
+        match &self.kind {
+            TargetKind::GitHubPages(_) => "GitHub Pages",
+            TargetKind::Host(h) => match h.protocol { sftp::Protocol::Sftp => "SFTP", sftp::Protocol::Ftp => "FTP" },
+            TargetKind::LocalDirectory(_) => "Local directory",
+            TargetKind::ExternalBuild(_) => "External build",
+        }
+    }
+    /// Upload destinations are paused-skipped by Publish to All; external build is only a reminder.
+    pub fn is_reminder(&self) -> bool {
+        matches!(self.kind, TargetKind::ExternalBuild(_))
     }
 }
 
@@ -73,7 +121,7 @@ mod tests {
             paused,
             last_status: None,
             last_published_at: None,
-            kind: TargetKind::Host(sftp::HostTarget { protocol: sftp::Protocol::Sftp, host: "h".into(), port: 22, user: "u".into(), remote_path: "/".into(), public_url: None }),
+            kind: TargetKind::Host(sftp::HostTarget { protocol: sftp::Protocol::Sftp, host: "h".into(), port: 22, user: "u".into(), remote_path: "/".into(), public_url: None, auth: String::new(), ssh_key_path: None }),
         }
     }
 

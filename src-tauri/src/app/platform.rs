@@ -365,6 +365,8 @@ pub fn target_label(kind: &crate::publish::TargetKind) -> String {
     match kind {
         crate::publish::TargetKind::GitHubPages(GitHubPagesTarget { repo, .. }) => repo.clone(),
         crate::publish::TargetKind::Host(h) => format!("{}:{}", h.host, h.remote_path),
+        crate::publish::TargetKind::LocalDirectory(l) => l.path.clone(),
+        crate::publish::TargetKind::ExternalBuild(_) => "external build".into(),
     }
 }
 

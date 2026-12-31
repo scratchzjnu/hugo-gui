@@ -18,6 +18,37 @@ pub fn snapshots_dir() -> PathBuf {
     app_support_dir().join("snapshots")
 }
 
+/// Per-site application directory: everything HugoKit owns for a site lives under
+/// `<site>/.hugokit/` (ADR-0007), never in the global app-support directory.
+pub fn site_app_dir(site_root: &Path) -> PathBuf {
+    site_root.join(".hugokit")
+}
+
+/// `<site>/.hugokit/site.json` — the site's own settings (targets, source push, ...).
+pub fn site_config_file(site_root: &Path) -> PathBuf {
+    site_app_dir(site_root).join("site.json")
+}
+
+/// `<site>/.hugokit/credentials.enc` — encrypted credential vault (ADR-0006).
+pub fn site_credentials_file(site_root: &Path) -> PathBuf {
+    site_app_dir(site_root).join("credentials.enc")
+}
+
+/// `<site>/.hugokit/build/` — every isolated build and local publish artefact.
+pub fn site_build_dir(site_root: &Path) -> PathBuf {
+    site_app_dir(site_root).join("build")
+}
+
+/// `<site>/.hugokit/manifests/` — sync manifests for upload destinations.
+pub fn site_manifests_dir(site_root: &Path) -> PathBuf {
+    site_app_dir(site_root).join("manifests")
+}
+
+/// `<site>/.hugokit/snapshots/` — write-ahead snapshots travel with the site.
+pub fn site_snapshots_dir(site_root: &Path) -> PathBuf {
+    site_app_dir(site_root).join("snapshots")
+}
+
 /// Reject any relative path that tries to escape the site root via `..` or absolute prefix.
 pub fn safe_join(root: &Path, rel: &Path) -> Result<PathBuf> {
     if rel.is_absolute() {

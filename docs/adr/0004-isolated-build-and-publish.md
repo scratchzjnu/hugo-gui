@@ -1,6 +1,6 @@
 # ADR-0004: 隔离构建与发布流程
 
-- 状态：Accepted
+- 状态：Accepted（部分被 ADR-0007 取代：隔离构建与清单路径统一收进站点目录 `.hugokit/build/` 与 `.hugokit/manifests/`）
 - 日期：2026-12-30
 
 ## 上下文

@@ -749,7 +749,8 @@ pub fn publish_github_pages(site_root: &Path, target: &GitHubPagesTarget, token:
     assert_push_target(site_root, &target.repo)?;
     match target.strategy {
         GitHubStrategy::GitHubActions => {
-            run_git(site_root, &["add", "-A", "--", ".", ":!public", ":!.hugokit"])?;
+            let _ = crate::domain::site::ensure_gitignore(site_root);
+            run_git(site_root, &["add", "-A", "--", "."])?;
             let status = run_git(site_root, &["status", "--porcelain"])?;
             let msg = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
             if !status.is_empty() {
@@ -791,7 +792,7 @@ pub fn publish_github_pages(site_root: &Path, target: &GitHubPagesTarget, token:
             Ok(PublishResult { ok: true, steps, message: "Published".into(), live_ok })
         }
         GitHubStrategy::BuiltSiteBranch => {
-            let build_dir = site_root.join(".hugokit").join("build-gh-pages");
+            let build_dir = site_root.join(".hugokit").join("build").join("gh-pages");
             if build_dir.exists() { fs::remove_dir_all(&build_dir)?; }
             fs::create_dir_all(&build_dir)?;
             let hugo = crate::hugo::detect::detect_hugo().ok_or(AppError::HugoNotFound)?;

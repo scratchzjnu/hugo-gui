@@ -54,6 +54,14 @@ const S = {
   toast: "",
   fixPreview: null as any,
   lastPublish: null as any,
+  git: null as any,
+  sourceStatus: null as any,
+  sourceDraft: null as any,
+  sourceDiag: null as any,
+  addSiteDiag: null as any,
+  publishView: null as any,
+  addSiteTimer: null as any,
+  editingTargetId: null as string | null,
   crashReport: null as string | null,
   updateInfo: null as any,
   selectedMedia: null as any,
@@ -95,6 +103,7 @@ const previewUrlFor = (st: ServerState, p: Page | null) => pagePreviewUrl(urlOf(
 async function boot() {
   await refreshSites();
   await refreshHugo();
+  await refreshGit();
   S.settings = await call("get_settings");
   const opened: any = await call("on_app_open").catch(() => null);
   call("run_pending_url_actions").then((msgs: any) => { if (Array.isArray(msgs) && msgs.length) toast(msgs.join(" · ")); }).catch(() => null);
@@ -115,6 +124,7 @@ async function boot() {
 }
 
 async function refreshHugo() { S.hugo = await call("hugo_detect"); }
+async function refreshGit() { S.git = await call("git_detect").catch(() => null); }
 
 // GitHub sign-in (OAuth device flow). The client id belongs to the user's own OAuth App;
 // it is stored in Settings, never baked into the binary.
@@ -246,6 +256,9 @@ async function selectSite(id: string) {
   S.selected = null; S.pageText = ""; S.pageDirty = false; S.tab = "pages"; S.section = "server";
   S.siteSettings = await call("get_site_settings", { siteId: id });
   S.targets = await call("get_publish_targets", { siteId: id });
+  S.sourceStatus = await call("source_push_status", { siteId: id }).catch(() => null);
+  S.git = S.sourceStatus?.git ?? S.git;
+  S.sourceDraft = null; S.sourceDiag = null;
   await loadPages();
   const comp = await call("site_completions_cmd", { siteId: id }).catch(() => null);
   S.shortcodes = comp?.shortcodes ?? [];
@@ -389,53 +402,115 @@ async function runCheck(force = true) {
 async function loadHistory() { if (S.siteId) S.history = await call("list_history", { siteId: S.siteId }); }
 async function loadThemes() { if (S.siteId) { S.themes = await call("list_themes_cmd", { siteId: S.siteId }); S.templateTree = await call("template_tree_cmd", { siteId: S.siteId }); } }
 
-async function planPublish(targetId: string) {
-  if (!S.siteId) return;
-  await call("run_check_cmd", { siteId: S.siteId, force: true });
-  const changes = await call("plan_changes_cmd", { siteId: S.siteId, targetId });
-  S.lastPublish = { stage: "changes", targetId, changes };
-  render();
+function publishTargetIds(from?: Set<string>): string[] {
+  const list = from ? S.targets.filter((t) => from.has(t.id)) : S.targets.filter((t) => !t.paused);
+  return list.map((t) => t.id);
 }
-async function doPublish(targetId: string, password?: string) {
-  if (!S.siteId) return;
-  S.lastPublish = { stage: "uploading", targetId };
+
+// Unified publish flow (ADR-0005): Check → Changes (source + per-destination) → one confirm →
+// local commit → optional source push → destinations. Publish Here, Publish to All and Try
+// Again all go through here; the "Show changes" setting decides whether the plan is shown.
+async function startPublish(ids: string[]) {
+  if (!S.siteId || !ids.length) return;
+  S.publishView = { stage: "planning", ids };
+  S.modal = { kind: "publish" };
   render();
-  const res = await call("publish_target_cmd", { siteId: S.siteId, targetId, password });
-  S.lastPublish = { stage: "done", targetId, res };
-  toast(res?.blocked ? "Publish blocked by check errors" : "Publish finished");
+  let plan: any;
+  try { plan = await call("plan_publish_cmd", { siteId: S.siteId, targetIds: ids }); }
+  catch (e: any) { S.publishView = { stage: "done", ids, run: { ok: false, error: typeof e === "string" ? e : e?.message ?? String(e), targets: [] } }; render(); return; }
+  if (!plan.check?.ok || plan.show_changes) { S.publishView = { stage: "plan", ids, plan }; render(); return; }
+  await executePublish(ids);
+}
+
+async function executePublish(ids: string[]) {
+  if (!S.siteId) return;
+  S.publishView = { stage: "running", ids };
+  render();
+  let run: any;
+  try { run = await call("run_publish_cmd", { siteId: S.siteId, targetIds: ids }); }
+  catch (e: any) { run = { ok: false, error: typeof e === "string" ? e : e?.message ?? String(e), targets: [] }; }
+  S.publishView = { stage: "done", ids, run };
   S.targets = await call("get_publish_targets", { siteId: S.siteId });
+  S.sourceStatus = await call("source_push_status", { siteId: S.siteId }).catch(() => S.sourceStatus);
   render();
 }
-// Set a GitHub Pages target up without publishing: git init/origin, .gitignore, baseURL,
-// the managed workflow file, and GitHub Pages switched on when signed in.
+
 async function doPrepareTarget(targetId: string) {
   if (!S.siteId) return;
-  const actions: string[] = await call("github_prepare_target", { siteId: S.siteId, targetId });
-  S.lastPublish = { stage: "prepared", targetId, actions };
+  try {
+    const actions: string[] = await call("github_prepare_target", { siteId: S.siteId, targetId });
+    S.publishView = { stage: "done", ids: [], run: { ok: true, targets: [{ id: targetId, name: "GitHub Pages setup", kind: "setup", ok: true, steps: actions, message: actions.length ? "Pages target is set up" : "Nothing to change", live_ok: null }] } };
+  } catch (e: any) {
+    S.publishView = { stage: "done", ids: [], run: { ok: false, targets: [{ id: targetId, name: "GitHub Pages setup", kind: "setup", ok: false, steps: [], error: typeof e === "string" ? e : e?.message ?? String(e) }] } };
+  }
   S.targets = await call("get_publish_targets", { siteId: S.siteId });
+  S.modal = { kind: "publish" };
   render();
 }
-async function doPublishAll(ids: Set<string>, failedOnly = false) {
+
+// ----- source management form (Publishing › Source management) -----
+function sourceFormValues() {
+  return {
+    enabled: !!($("#sp-enabled") as HTMLInputElement | null)?.checked,
+    repo: ($("#sp-repo") as HTMLInputElement | null)?.value ?? "",
+    branch: ($("#sp-branch") as HTMLInputElement | null)?.value ?? "",
+    ssh_key_path: (($("#sp-key") as HTMLInputElement | null)?.value ?? "").trim() || null,
+    token: ($("#sp-token") as HTMLInputElement | null)?.value ?? "",
+    passphrase: ($("#sp-passphrase") as HTMLInputElement | null)?.value ?? "",
+    use_keychain: !!($("#sp-keychain") as HTMLInputElement | null)?.checked,
+  };
+}
+
+async function saveSourcePush() {
   if (!S.siteId) return;
-  const list = failedOnly ? S.targets.filter((t) => ids.has(t.id)) : S.targets.filter((t) => ids.has(t.id));
-  if (!list.length) return;
-  S.lastPublish = { stage: "uploading", targetId: list[0].id };
+  const v = sourceFormValues();
+  try {
+    S.sourceStatus = await call("save_source_push", {
+      siteId: S.siteId,
+      settings: { enabled: v.enabled, repo: v.repo.trim(), branch: v.branch.trim(), ssh_key_path: v.ssh_key_path },
+      token: v.token.trim() || null,
+      passphrase: v.passphrase || null,
+      useKeychain: v.use_keychain,
+    });
+  } catch { return; }
+  S.sourceDraft = null;
+  S.siteSettings = await call("get_site_settings", { siteId: S.siteId });
+  toast("Source settings saved");
   render();
-  let results: any[];
-  if (list.length === S.targets.filter((t) => !t.paused).length) {
-    const res = await call("publish_all_cmd", { siteId: S.siteId });
-    results = res.targets ?? [];
-  } else {
-    results = [];
-    for (const t of list) {
-      try { const res = await call("publish_target_cmd", { siteId: S.siteId, targetId: t.id }); results.push({ target: t.id, ok: !res?.blocked, error: res?.blocked ? "blocked by site check" : undefined }); }
-      catch (e: any) { results.push({ target: t.id, ok: false, error: typeof e === "string" ? e : String(e?.message ?? e) }); }
-    }
-  }
-  S.lastPublish = { stage: "all", results };
-  S.targets = await call("get_publish_targets", { siteId: S.siteId });
-  toast(`Published: ${results.filter((r) => r.ok).length} succeeded, ${results.filter((r) => !r.ok).length} failed`);
+}
+
+async function diagnoseSourcePush() {
+  if (!S.siteId) return;
+  const v = sourceFormValues();
+  S.sourceDraft = v;
+  try {
+    S.sourceDiag = await call("diagnose_source_push", {
+      siteId: S.siteId, repo: v.repo, branch: v.branch, sshKeyPath: v.ssh_key_path,
+      token: v.token.trim() || null, passphrase: v.passphrase || null,
+    });
+  } catch { /* toast from call() */ }
   render();
+}
+
+// ----- add-site directory diagnosis -----
+function siteDiagHtml(d: any): string {
+  if (!d) return "";
+  const findings = d.findings ?? [];
+  const rows = findings.map((f: any) => `<div class="finding"><div class="body"><span class="sev ${f.level === "error" ? "error" : f.level === "warning" ? "warning" : "note"}">${esc(f.level)}</span> ${esc(f.message)}
+    ${f.suggestion ? `<div class="small">${esc(f.suggestion)}</div>` : ""}
+    ${f.suggested_config ? `<pre class="diff">${esc(f.suggested_config)}</pre>` : ""}</div></div>`).join("");
+  return `<div class="section-title">Configuration check ${d.ok ? "· ready" : "· needs attention"}</div>${rows || `<div class="small">No findings.</div>`}`;
+}
+
+async function diagnoseAddSiteDir(path: string) {
+  const p = path.trim();
+  if (!p) { S.addSiteDiag = null; const box = $("#add-site-diag"); if (box) box.innerHTML = ""; return; }
+  try {
+    const d = await call("diagnose_site_dir", { path: p });
+    S.addSiteDiag = d;
+    const box = $("#add-site-diag");
+    if (box) box.innerHTML = siteDiagHtml(d);
+  } catch { /* toast already shown */ }
 }
 
 // ---------- render ----------
@@ -673,14 +748,29 @@ function renderSiteSection(): string {
     }
     case "publishing": {
       const build = S.siteSettings?.build ?? {};
+      const ss: any = S.sourceStatus ?? {};
+      const stored = ss.settings ?? S.siteSettings?.source_push ?? { enabled: false, repo: "", branch: "", ssh_key_path: null };
+      const sp: any = S.sourceDraft ?? stored;
+      const git = S.git ?? ss.git;
+      const diag = S.sourceDiag;
       return `<h3>Publishing</h3>
-        <div class="small">Targets: ${S.targets.length}</div>
-        ${S.targets.map((t) => `<div class="finding"><div class="body"><div class="title">${esc(t.name || t.id)} ${t.paused ? "<span class='pill'>paused</span>" : ""}</div>
-          <div class="small">${t.kind?.kind === "GitHubPages" ? "GitHub Pages · " + esc(t.kind.repo ?? t.kind.GitHubPages?.repo ?? "") : "Host · " + esc(t.kind.Host?.host ?? t.kind.host ?? "")}</div></div>
-          ${t.kind?.kind === "GitHubPages" ? `<button class="btn small" data-prepare-target="${esc(t.id)}">Set Up Pages</button>` : ""}
-          <button class="btn small" data-publish-target="${esc(t.id)}">Publish Here</button>
-          <button class="btn small" data-remove-target="${esc(t.id)}">Remove</button></div>`).join("")}
-        <button class="btn" id="add-target">＋ Add Target…</button>
+        <div class="section-title">Source management</div>
+        <div class="small">Git: ${git?.found ? esc(String(git.version)) + " · " + esc(git.path) : `<span style="color:var(--red)">not detected — install Git (xcode-select --install)</span>`}</div>
+        <label style="display:block;margin-top:6px"><input type="checkbox" id="sp-enabled" ${sp.enabled ? "checked" : ""}/> Push source files to Git remote on publish</label>
+        <div class="form-row"><label>Repository</label><input id="sp-repo" placeholder="${esc(ss.resolved_repo || "origin, or owner/name")}" value="${esc(sp.repo ?? "")}" /></div>
+        <div class="form-row"><label>Branch</label><input id="sp-branch" placeholder="${esc(ss.resolved_branch || "main")}" value="${esc(sp.branch ?? "")}" /></div>
+        <div class="form-row"><label>SSH key file</label><input id="sp-key" placeholder="optional — e.g. ~/.ssh/id_ed25519" value="${esc(sp.ssh_key_path ?? "")}" /></div>
+        <details id="sp-cred" ${diag && !diag.ok ? "open" : ""}><summary class="small">Site-specific credential (optional) — token ${ss.token_saved ? "saved in " + esc(ss.token_location) : "not set"}${ss.passphrase_saved ? ", passphrase saved in " + esc(ss.passphrase_location) : ""}</summary>
+          <div class="form-row"><label>Token</label><input id="sp-token" type="password" autocomplete="off" placeholder="${ss.token_saved ? "saved — leave blank to keep" : "ghp_… / github_pat_… (optional)"}" /></div>
+          <div class="form-row"><label>Key passphrase</label><input id="sp-passphrase" type="password" autocomplete="off" placeholder="${ss.passphrase_saved ? "saved — leave blank to keep" : "optional"}" /></div>
+          <label class="small"><input type="checkbox" id="sp-keychain" /> Store these secrets in macOS Keychain instead of the site credential vault</label>
+        </details>
+        <button class="btn" id="sp-diagnose">Test Connection</button> <button class="btn primary" id="sp-save">Save Source Settings</button>
+        ${diag ? `<div class="finding" style="margin-top:6px"><div class="body"><span class="sev ${diag.ok ? "note" : "error"}">${diag.ok ? "ok" : "failed"}</span> ${esc(diag.message)}<div class="small">Tried: ${esc(diag.using)} · ${esc(diag.repo)} · ${esc(diag.branch)}${diag.ok ? "" : " — configure a token or SSH key above for this site if the system credential is not enough"}</div></div></div>` : ""}
+        <div class="small">Each publish commits source locally first; with the switch on it is pushed to this remote. Credentials try the site SSH key, then the site token, then whatever the system already has.</div>
+        <div class="section-title">Output destinations</div>
+        ${S.targets.map((t) => targetRowHtml(t)).join("") || `<div class="small">No publish destinations yet.</div>`}
+        <button class="btn" id="add-target">＋ Add Destination…</button>
         <div class="hr"></div>
         <div class="section-title">Build flags</div>
         ${[["minify", "--minify"], ["gc", "--gc"], ["build_drafts", "--buildDrafts"], ["build_future", "--buildFuture"], ["build_expired", "--buildExpired"], ["clean_destination_dir", "--cleanDestinationDir"], ["enable_git_info", "--enableGitInfo"]].map(([k, label]) => `<label><input type="checkbox" data-build="${k}" ${build[k] ? "checked" : ""}/> ${label}</label><br/>`).join("")}
@@ -767,6 +857,9 @@ function renderModal(): string {
       <div class="section-title">Hugo</div>
       <div class="small">${S.hugo?.found ? `Hugo ${esc(S.hugo.info.version)}${S.hugo.info.extended ? " (extended)" : ""} at ${esc(S.hugo.info.path)}` : "Hugo not found"}</div>
       <button class="btn" id="settings-retry-hugo">Retry Detection</button> <button class="btn" id="settings-install-hugo">Install Hugo</button>
+      <div class="section-title">Git</div>
+      <div class="small">${S.git?.found ? `Git ${esc(String(S.git.version).replace("git version ", ""))} at ${esc(S.git.path)} — used for source versioning and publishing` : "Git not found — publishing is blocked until Git is installed. Run xcode-select --install in Terminal."}</div>
+      <button class="btn" id="settings-retry-git">Retry Detection</button>
       <div class="section-title">GitHub</div>
       ${githubSectionHtml(s)}
       <div class="section-title">Updates</div>
@@ -778,7 +871,9 @@ function renderModal(): string {
   }
   if (m.kind === "add-site") {
     return `<div class="modal-backdrop" data-close-modal="1"><div class="modal"><h3>Add Site</h3>
-      <div class="form-row"><label>Site folder</label><input id="add-site-path" placeholder="/Users/you/site" /></div>
+      <div class="form-row"><label>Save directory</label><input id="add-site-path" placeholder="/Users/you/site" /></div>
+      <div class="small">Pick the folder that holds the site (its Hugo config, source repository and, once publishing, everything HugoKit manages under .hugokit/). The configuration check starts as soon as a folder is chosen.</div>
+      <div id="add-site-diag">${siteDiagHtml(S.addSiteDiag)}</div>
       <button class="btn primary" id="do-add-site">Add Existing Site</button>
       <div class="hr"></div><div class="section-title">Watch a folder</div>
       <div class="form-row"><label>Projects folder</label><input id="watch-folder-path" placeholder="/Users/you/Developer" /></div>
@@ -806,27 +901,58 @@ function renderModal(): string {
     </div></div>`;
   }
   if (m.kind === "target") {
-    const kind = m.data?.kind ?? "host";
-    return `<div class="modal-backdrop" data-close-modal="1"><div class="modal"><h3>Add Publish Target</h3>
-      <div class="form-row"><label>Type</label><select id="tgt-kind"><option value="host" ${kind === "host" ? "selected" : ""}>FTP / SFTP</option><option value="github" ${kind === "github" ? "selected" : ""}>GitHub Pages</option></select></div>
-      <div id="tgt-host" style="${kind === "host" ? "" : "display:none"}">
-        <div class="form-row"><label>Protocol</label><select id="tgt-proto"><option value="sftp">SFTP</option><option value="ftp">FTP (legacy)</option></select></div>
-        <div class="form-row"><label>Host</label><input id="tgt-host-name" placeholder="ssh.example.com" /></div>
-        <div class="form-row"><label>Port</label><input id="tgt-port" type="number" value="22" /></div>
-        <div class="form-row"><label>Username</label><input id="tgt-user" /></div>
-        <div class="form-row"><label>Password</label><input id="tgt-pass" type="password" /></div>
-        <div class="form-row"><label>Remote path</label><input id="tgt-remote" placeholder="/public_html" /></div>
-        <div class="form-row"><label>Public URL</label><input id="tgt-public" placeholder="https://example.com/" /></div>
+    const editing = S.editingTargetId ? S.targets.find((x) => x.id === S.editingTargetId) : null;
+    const k: any = editing?.kind ?? {};
+    const rawKind = k.kind ?? "Host";
+    const kind = rawKind === "Host" ? "host" : rawKind === "LocalDirectory" ? "local" : rawKind === "ExternalBuild" ? "external" : "github";
+    const proto = k.protocol ?? "sftp";
+    const strategy = k.strategy ?? "GitHubActions";
+    const branchDefault = strategy === "BuiltSiteBranch" ? "gh-pages" : "main";
+    const authMode = k.auth === "key" ? "key" : "password";
+    const hide = (on: boolean) => (on ? "" : "display:none");
+    return `<div class="modal-backdrop" data-close-modal="1"><div class="modal"><h3>${editing ? "Edit Destination" : "Add Output Destination"}</h3>
+      <div class="form-row"><label>Type</label><select id="tgt-kind" ${editing ? "disabled" : ""}>
+        <option value="host" ${kind === "host" ? "selected" : ""}>FTP / SFTP upload</option>
+        <option value="local" ${kind === "local" ? "selected" : ""}>Local directory</option>
+        <option value="github" ${kind === "github" ? "selected" : ""}>GitHub Pages</option>
+        <option value="external" ${kind === "external" ? "selected" : ""}>External build (reminder only)</option>
+      </select></div>
+      <div id="tgt-host" style="${hide(kind === "host")}">
+        <div class="form-row"><label>Protocol</label><select id="tgt-proto"><option value="sftp" ${proto === "sftp" ? "selected" : ""}>SFTP</option><option value="ftp" ${proto === "ftp" ? "selected" : ""}>FTP (explicit TLS)</option></select></div>
+        <div class="form-row"><label>Host</label><input id="tgt-host-name" placeholder="ssh.example.com" value="${esc(k.host ?? "")}" /></div>
+        <div class="form-row"><label>Port</label><input id="tgt-port" type="number" value="${esc(String(k.port ?? (proto === "ftp" ? 21 : 22)))}" /></div>
+        <div class="form-row"><label>Username</label><input id="tgt-user" value="${esc(k.user ?? "")}" /></div>
+        <div class="form-row" id="tgt-auth-row" style="${hide(proto !== "sftp")}"><label>Auth</label><select id="tgt-auth"><option value="password" ${authMode === "password" ? "selected" : ""}>Password</option><option value="key" ${authMode === "key" ? "selected" : ""}>SSH private key</option></select></div>
+        <div class="form-row" id="tgt-pw-row" style="${hide(proto === "sftp" && authMode === "key")}"><label>Password</label><input id="tgt-pass" type="password" autocomplete="off" placeholder="${editing ? "leave blank to keep saved password" : ""}" /></div>
+        <div id="tgt-key-rows" style="${hide(!(authMode === "key" && proto === "sftp"))}">
+          <div class="form-row"><label>SSH key file</label><input id="tgt-key" placeholder="~/.ssh/id_ed25519" value="${esc(k.ssh_key_path ?? "")}" /></div>
+          <div class="form-row"><label>Key passphrase</label><input id="tgt-keypass" type="password" autocomplete="off" placeholder="${editing ? "leave blank to keep saved passphrase" : "optional"}" /></div>
+        </div>
+        <div class="form-row"><label>Remote path</label><input id="tgt-remote" placeholder="/public_html" value="${esc(k.remote_path ?? "")}" /></div>
+        <div class="form-row"><label>Public URL</label><input id="tgt-public" placeholder="https://example.com/" value="${esc((k.public_url ?? "") || "")}" /></div>
       </div>
-      <div id="tgt-gh" style="${kind === "github" ? "" : "display:none"}">
-        <div class="form-row"><label>Repository</label><input id="gh-repo" placeholder="you/my-blog" /></div>
-        <div class="form-row"><label>Branch</label><input id="gh-branch" value="main" /></div>
-        <div class="form-row"><label>Strategy</label><select id="gh-strategy"><option value="GitHubActions">GitHub Actions</option><option value="BuiltSiteBranch">Built site branch (gh-pages)</option></select></div>
-        <div class="form-row"><label>baseURL</label><input id="gh-baseurl" placeholder="auto from repo" /></div>
+      <div id="tgt-local" style="${hide(kind === "local")}">
+        <div class="form-row"><label>Folder path</label><input id="tgt-local-path" placeholder="/Users/you/Sites/published" value="${esc(k.path ?? "")}" /></div>
+        <div class="form-row"><label>Public URL</label><input id="tgt-local-public" placeholder="optional — used only for the live check" value="${esc((k.public_url ?? "") || "")}" /></div>
+        <div class="small">Built into an isolated folder first, then synced incrementally (only files this app synced before are touched).</div>
       </div>
-      <div class="form-row"><label>Name (optional)</label><input id="tgt-name" placeholder="production" /></div>
-      <button class="btn primary" id="do-add-target">Done</button>
+      <div id="tgt-gh" style="${hide(kind === "github")}">
+        <div class="form-row"><label>Repository</label><input id="gh-repo" placeholder="you/my-blog" value="${esc(k.repo ?? "")}" /></div>
+        <div class="form-row"><label>Strategy</label><select id="gh-strategy"><option value="GitHubActions" ${strategy === "GitHubActions" ? "selected" : ""}>GitHub Actions — commit &amp; push source, Actions builds</option><option value="BuiltSiteBranch" ${strategy === "BuiltSiteBranch" ? "selected" : ""}>Built site branch — build here, force-push the branch</option></select></div>
+        <div class="form-row"><label>Branch</label><input id="gh-branch" value="${esc(k.branch ?? branchDefault)}" /></div>
+        <div class="small" id="gh-branch-hint">${strategy === "BuiltSiteBranch" ? "Publish branch: the built site is force-pushed to this branch (default gh-pages) and GitHub Pages serves it." : "Source branch: the site source is pushed here and the workflow runs on it (default main)."}</div>
+        <div class="form-row"><label>baseURL</label><input id="gh-baseurl" placeholder="auto from repo" value="${esc(k.base_url ?? "")}" /></div>
+      </div>
+      <div id="tgt-external" style="${hide(kind === "external")}">
+        <div class="small">No build and no upload: HugoKit only reminds you that your external CI (e.g. Vercel) builds after the source push. Requires "Push source files to Git remote" under Source management.</div>
+        <div class="form-row"><label>Public URL</label><input id="tgt-ext-public" placeholder="optional — https://www.example.com/" value="${esc((k.public_url ?? "") || "")}" /></div>
+      </div>
+      <div class="form-row"><label>Name (optional)</label><input id="tgt-name" placeholder="production" value="${esc(editing?.name ?? "")}" /></div>
+      <label class="small"><input type="checkbox" id="tgt-keychain" /> Store the password/passphrase in macOS Keychain instead of the site credential vault</label>
+      <div class="hr"></div>
+      <button class="btn primary" id="do-add-target">${editing ? "Save Changes" : "Add Destination"}</button>
       <button class="btn" id="do-test-target">Test Connection</button>
+      <button class="btn" data-close-modal="1">Cancel</button>
     </div></div>`;
   }
   if (m.kind === "fix") {
@@ -903,40 +1029,59 @@ function renderModal(): string {
       <button class="btn" data-close-modal="1">Later</button></div></div>`;
   }
   if (m.kind === "publish") {
-    const lp = S.lastPublish;
-    const t = S.targets.find((x) => x.id === lp?.targetId);
-    if (!lp) {
+    const pv = S.publishView;
+    const titleOf = (id: string) => S.targets.find((x) => x.id === id)?.name ?? id;
+    if (!pv) {
       const active = S.targets.filter((x) => !x.paused);
-      const failed = active.filter((x) => (x.last_status ?? "").startsWith("Failed") || (x.last_status ?? "").includes("Blocked"));
+      const failed = active.filter((x) => (x.last_status ?? "").startsWith("Failed") || (x.last_status ?? "").includes("Aborted"));
       return `<div class="modal-backdrop" data-close-modal="1"><div class="modal"><h3>Publish</h3>
-      ${S.targets.map((x) => `<div class="finding"><div class="body"><b>${esc(x.name || x.id)}</b>${x.paused ? ` <span class="small">(paused)</span>` : ""}${x.last_status ? `<div class="small">${esc(x.last_status)}${x.last_published_at ? " · " + new Date(x.last_published_at).toLocaleString() : ""}</div>` : ""}</div><button class="btn small primary" data-publish-target="${esc(x.id)}">Publish Here</button></div>`).join("") || `<div class="small">No publish targets yet.</div><button class="btn primary" id="add-target">Add Target…</button>`}
-      ${active.length > 1 ? `<div class="hr"></div><button class="btn" id="publish-all">Publish to All (${active.length})</button>` : ""}
-      ${failed.length ? ` <button class="btn" id="publish-retry" data-failed="${failed.map((x) => x.id).join(",")}">Try Again (${failed.length} failed)</button>` : ""}
-      <div class="hr"></div><button class="btn" data-close-modal="1">Close</button></div></div>`;
-    }
-    if (lp.stage === "all") {
-      const results: any[] = lp.results ?? [];
-      return `<div class="modal-backdrop" data-close-modal="1"><div class="modal" style="width:min(760px,96vw)"><h3>Publish to All</h3>
-        ${results.map((r) => `<div class="finding"><div class="body"><b>${esc(r.target)}</b><div class="small">${r.ok ? "Published" : esc(r.error ?? "failed")}</div></div></div>`).join("") || `<div class="small">No active targets.</div>`}
+        ${S.targets.map((x) => `<div class="finding"><div class="body"><b>${esc(x.name || x.id)}</b> <span class="pill">${esc(targetKindSummary(x))}</span>${x.paused ? ' <span class="small">(paused)</span>' : ""}${x.last_status ? `<div class="small">${esc(x.last_status)}${x.last_published_at ? " · " + new Date(x.last_published_at).toLocaleString() : ""}</div>` : ""}</div><button class="btn small primary" data-publish-target="${esc(x.id)}">Publish</button></div>`).join("") || `<div class="small">No publish destinations yet.</div><button class="btn primary" id="add-target">Add Destination…</button>`}
+        ${active.length > 1 ? `<div class="hr"></div><button class="btn" id="publish-all">Publish to All (${active.length})</button>` : ""}
+        ${failed.length ? ` <button class="btn" id="publish-retry" data-failed="${failed.map((x) => x.id).join(",")}">Try Again (${failed.length} failed)</button>` : ""}
         <div class="hr"></div><button class="btn" data-close-modal="1">Close</button></div></div>`;
     }
-    if (lp.stage === "changes") {
-      const changes = lp.changes ?? [];
-      return `<div class="modal-backdrop"><div class="modal"><h3>Publish to ${esc(t?.name ?? lp.targetId)}</h3>
-        <div class="small">Check passed · ${changes.length} change(s)</div>
-        <div style="max-height:40vh;overflow:auto;margin:8px 0">${changes.map((c: any) => `<div class="small">${c.action === "Delete" ? "🗑 remove" : c.action === "Add" ? "＋ add" : "✎ change"} ${esc(c.path)}</div>`).join("") || "<div class='small'>Everything is up to date.</div>"}</div>
-        <button class="btn primary" id="confirm-publish" data-target="${esc(lp.targetId)}">Publish ${changes.length} file(s)</button>
+    if (pv.stage === "planning") return `<div class="modal-backdrop"><div class="modal"><h3>Checking site…</h3><div class="small">Running the pre-publish check for ${esc(pv.ids.map(titleOf).join(", "))}</div></div></div>`;
+    if (pv.stage === "running") return `<div class="modal-backdrop"><div class="modal"><h3>Publishing…</h3><div class="small">Committing source, pushing if enabled, then publishing to ${esc(pv.ids.map(titleOf).join(", "))}</div><div class="hr"></div><button class="btn" id="cancel-publish">Cancel Publish</button></div></div>`;
+    if (pv.stage === "plan") {
+      const plan = pv.plan;
+      const errs: string[] = plan.check?.errors ?? [];
+      const src = plan.source ?? {};
+      const srcChanges: any[] = src.changes ?? [];
+      const changeRow = (c: any) => `<div class="small">${c.action === "Delete" ? "🗑 remove" : c.action === "Add" ? "＋ add" : "✎ change"} ${esc(c.path)}${c.size ? " · " + c.size + " B" : ""}</div>`;
+      const targetErrors = (plan.targets ?? []).filter((t: any) => t.error);
+      const blocked = !plan.check?.ok || targetErrors.length > 0;
+      return `<div class="modal-backdrop"><div class="modal" style="width:min(820px,96vw)"><h3>Publish — review changes</h3>
+        ${errs.length ? `<div class="finding"><div class="body"><span class="sev error">check</span> The site check found blocking errors:<div class="small">${errs.map((e) => esc(e)).join("<br/>")}</div></div></div>` : `<div class="small">Check passed.</div>`}
+        <div class="section-title">Source changes (committed locally${src.push_enabled ? ", then pushed" : ""})</div>
+        ${srcChanges.length ? srcChanges.map(changeRow).join("") : `<div class="small">${src.has_git === false ? "No git repository yet — one will be initialised and the source committed." : "Nothing to commit — working tree is clean."}</div>`}
+        <div class="small" style="margin-top:4px">${src.push_enabled ? (src.push_handled_by_actions ? "Source push: handled by the GitHub Actions destination (not pushed twice)." : `Source push: → ${esc(src.repo)} · ${esc(src.branch)}`) : "Source push is off — source is only committed locally."}</div>
+        <div class="section-title">Output destinations</div>
+        ${(plan.targets ?? []).map((t: any) => `<div class="finding"><div class="body"><div class="title">${esc(t.name)} <span class="pill">${esc(t.kind)}</span></div>
+          ${t.error ? `<div class="small" style="color:var(--red)">${esc(t.error)}</div>` : ""}
+          ${t.reminder ? `<div class="small">${esc(t.reminder)}</div>` : ""}
+          ${(t.changes ?? []).map(changeRow).join("")}
+          ${!(t.changes ?? []).length && !t.error && !t.reminder ? `<div class="small">Everything is up to date.</div>` : ""}
+        </div></div>`).join("")}
+        <div class="hr"></div>
+        <button class="btn primary" id="confirm-publish" ${blocked ? "disabled" : ""}>Commit &amp; Publish ${pv.ids.length} destination(s)</button>
         <button class="btn" data-close-modal="1">Cancel</button></div></div>`;
     }
-    if (lp.stage === "prepared") {
-      const actions: string[] = lp.actions ?? [];
-      return `<div class="modal-backdrop" data-close-modal="1"><div class="modal"><h3>GitHub Pages setup — ${esc(t?.name ?? lp.targetId)}</h3>
-        ${actions.map((a) => `<div class="small">• ${esc(a)}</div>`).join("") || `<div class="small">Nothing to change.</div>`}
-        <div class="hr"></div><button class="btn" data-close-modal="1">Close</button></div></div>`;
-    }
-    if (lp.stage === "uploading") return `<div class="modal-backdrop"><div class="modal"><h3>Publishing…</h3><div class="small">Uploading to ${esc(t?.name ?? lp.targetId)}</div><div class="hr"></div><button class="btn" id="cancel-publish">Cancel Publish</button></div></div>`;
-    return `<div class="modal-backdrop" data-close-modal="1"><div class="modal"><h3>Publish result</h3>
-      <pre class="diff">${esc(JSON.stringify(lp.res ?? {}, null, 2))}</pre><button class="btn" data-close-modal="1">Close</button></div></div>`;
+    // done
+    const run = pv.run ?? {};
+    const srcOk = run.source ? run.source.commit_ok !== false && run.source.push_status !== "failed" : null;
+    return `<div class="modal-backdrop" data-close-modal="1"><div class="modal" style="width:min(760px,96vw)"><h3>${run.ok ? "Publish finished" : "Publish failed"}</h3>
+      ${run.blocked ? `<div class="finding"><div class="body"><span class="sev error">check</span> Blocked by site check errors:<div class="small">${(run.check_errors ?? []).map((e: string) => esc(e)).join("<br/>")}</div></div></div>` : ""}
+      ${run.error ? `<div class="finding"><div class="body"><span class="sev error">error</span> ${esc(run.error)}</div></div>` : ""}
+      ${run.source ? `<div class="section-title">Source</div>
+        <div class="small">${run.source.commit_ok === false ? "✗" : "✓"} ${esc(run.source.commit_message || "")}</div>
+        <div class="small">${run.source.push_status === "failed" ? "✗" : run.source.push_status === "pushed" || run.source.push_status === "handled_by_actions" ? "✓" : "○"} ${run.source.push_status === "failed" ? "Source push failed — destinations were not run: " : ""}${esc(run.source.push_message || "")}</div>` : ""}
+      ${(run.targets ?? []).map((t: any) => `<div class="section-title">${t.ok ? "✓" : "✗"} ${esc(t.name)} <span class="pill">${esc(t.kind ?? "")}</span></div>
+        ${(t.steps ?? []).map((st: string) => `<div class="small">• ${esc(st)}</div>`).join("")}
+        ${t.ok ? `<div class="small">${esc(t.message ?? "Done")}${t.live_ok === true ? " · live check: reachable" : t.live_ok === false ? " · live check: not reachable yet" : ""}</div>` : `<div class="small" style="color:var(--red)">${esc(t.error ?? t.message ?? "failed")}</div>`}
+      `).join("")}
+      <div class="hr"></div>
+      ${(() => { const failed = (run.targets ?? []).filter((t: any) => !t.ok).map((t: any) => t.id); return failed.length ? `<button class="btn primary" id="publish-retry" data-failed="${failed.join(",")}">Try Again (${failed.length})</button>` : ""; })()}
+      <button class="btn" data-close-modal="1">Close</button></div></div>`;
   }
   if (m.kind === "template") {
     const { layout, info } = m.data ?? {};
@@ -1034,8 +1179,18 @@ function bind() {
   on("#revert-config", "click", async () => { await loadConfig(); render(); });
   on("#reveal-site", "click", () => call("reveal_in_finder", { siteId: S.siteId }));
   on("#copy-site-path", "click", () => { navigator.clipboard?.writeText(curSite()?.path ?? ""); toast("Copied"); });
-  on("#add-target", "click", () => openModal("target"));
-  on("[data-publish-target]", "click", async (e) => { const id = (e.currentTarget as HTMLElement).dataset.publishTarget!; await planPublish(id); });
+  on("#add-target", "click", () => { S.editingTargetId = null; openModal("target"); });
+  on("#sp-save", "click", saveSourcePush);
+  on("#sp-diagnose", "click", diagnoseSourcePush);
+  on("#settings-retry-git", "click", async () => { await refreshGit(); render(); });
+  on("[data-edit-target]", "click", (e) => { S.editingTargetId = (e.currentTarget as HTMLElement).dataset.editTarget!; openModal("target"); });
+  on("[data-toggle-pause]", "click", async (e) => { await toggleTargetPaused((e.currentTarget as HTMLElement).dataset.togglePause!); });
+  on("#add-site-path", "input", (e) => {
+    const v = (e.target as HTMLInputElement).value;
+    if (S.addSiteTimer) clearTimeout(S.addSiteTimer);
+    S.addSiteTimer = setTimeout(() => { void diagnoseAddSiteDir(v); }, 500);
+  });
+  on("[data-publish-target]", "click", async (e) => { const id = (e.currentTarget as HTMLElement).dataset.publishTarget!; await startPublish([id]); });
   on("[data-prepare-target]", "click", async (e) => { await doPrepareTarget((e.currentTarget as HTMLElement).dataset.prepareTarget!); });
   on("[data-remove-target]", "click", async (e) => { await call("remove_target", { siteId: S.siteId, targetId: (e.currentTarget as HTMLElement).dataset.removeTarget }); S.targets = await call("get_publish_targets", { siteId: S.siteId }); render(); });
   on("#save-build-opts", "click", async () => {
@@ -1055,7 +1210,7 @@ function bind() {
   on("#open-check", "click", async () => { S.tab = "site"; S.section = "check"; S.check = null; render(); await runCheck(true); });
   on("#open-template-preview", "click", async () => { S.tab = "site"; S.section = "theme"; await loadThemes(); render(); });
   on("#open-reference", "click", async () => { S.reference = await call("reference_search", { query: S.referenceQuery }); openModal("reference"); });
-  on("#publish-btn", "click", () => { S.lastPublish = null; openModal("publish"); });
+  on("#publish-btn", "click", () => { S.lastPublish = null; S.publishView = null; openModal("publish"); });
   on("[data-close-modal]", "click", (e) => { if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.closeModal) closeModal(); });
   on("#save-settings", "click", async () => {
     const s = S.settings;
@@ -1104,16 +1259,39 @@ function bind() {
     await call("create_site", { parent: ($("#ns-parent") as HTMLInputElement).value, name: ($("#ns-name") as HTMLInputElement).value, starter, configFormat: ($("#ns-format") as HTMLSelectElement).value, gitInit: ($("#ns-git") as HTMLInputElement).checked, starterOptions });
     closeModal(); await refreshSites(); const added = S.sites[S.sites.length - 1]; if (added) await selectSite(added.record.id);
   });
-  on("#tgt-kind", "change", (e) => { const v = (e.target as HTMLSelectElement).value; ($("#tgt-host")!).style.display = v === "host" ? "" : "none"; ($("#tgt-gh")!).style.display = v === "github" ? "" : "none"; });
-  on("#tgt-proto", "change", (e) => { const p = (e.target as HTMLSelectElement).value; ($("#tgt-port") as HTMLInputElement).value = p === "sftp" ? "22" : "21"; });
+  on("#tgt-kind", "change", (e) => {
+    const v = (e.target as HTMLSelectElement).value;
+    const set = (sel: string, on: boolean) => { const el = $(sel); if (el) el.style.display = on ? "" : "none"; };
+    set("#tgt-host", v === "host"); set("#tgt-local", v === "local"); set("#tgt-gh", v === "github"); set("#tgt-external", v === "external");
+  });
+  on("#tgt-proto", "change", (e) => {
+    const p = (e.target as HTMLSelectElement).value;
+    const port = $("#tgt-port") as HTMLInputElement | null; if (port) port.value = p === "sftp" ? "22" : "21";
+    const set = (sel: string, on: boolean) => { const el = $(sel); if (el) el.style.display = on ? "" : "none"; };
+    const auth = ($("#tgt-auth") as HTMLSelectElement | null)?.value === "key";
+    set("#tgt-auth-row", p === "sftp"); set("#tgt-pw-row", !(p === "sftp" && auth)); set("#tgt-key-rows", p === "sftp" && auth);
+  });
+  on("#tgt-auth", "change", (e) => {
+    const p = ($("#tgt-proto") as HTMLSelectElement | null)?.value ?? "sftp";
+    const key = (e.target as HTMLSelectElement).value === "key" && p === "sftp";
+    const set = (sel: string, on: boolean) => { const el = $(sel); if (el) el.style.display = on ? "" : "none"; };
+    set("#tgt-pw-row", !key); set("#tgt-key-rows", key);
+  });
+  on("#gh-strategy", "change", (e) => {
+    const v = (e.target as HTMLSelectElement).value;
+    const branch = $("#gh-branch") as HTMLInputElement | null;
+    const hint = $("#gh-branch-hint");
+    if (branch) { if (v === "BuiltSiteBranch" && (branch.value === "main" || !branch.value)) branch.value = "gh-pages"; else if (v === "GitHubActions" && (branch.value === "gh-pages" || !branch.value)) branch.value = "main"; }
+    if (hint) hint.textContent = v === "BuiltSiteBranch" ? "Publish branch: the built site is force-pushed to this branch (default gh-pages) and GitHub Pages serves it." : "Source branch: the site source is pushed here and the workflow runs on it (default main).";
+  });
   on("#do-add-target", "click", addTargetFromModal);
-  on("#do-test-target", "click", async () => { const t = targetFromModal(); if (t) { const pw = ($("#tgt-pass") as HTMLInputElement)?.value || null; try { toast(await call("test_target_connection", { target: t, password: pw })); } catch {} } });
-  on("#confirm-publish", "click", (e) => doPublish((e.currentTarget as HTMLElement).dataset.target!));
+  on("#do-test-target", "click", testTargetFromModal);
+  on("#confirm-publish", "click", () => executePublish(S.publishView?.ids ?? []));
   on("#dismiss-crash", "click", async () => { S.crashReport = null; await call("clear_crash_report_cmd").catch(() => null); closeModal(); });
   on("#open-notif-settings", "click", () => call("open_notification_settings_cmd").catch(() => null));
-  on("#publish-all", "click", () => doPublishAll(new Set(S.targets.filter((x) => !x.paused).map((x) => x.id))));
+  on("#publish-all", "click", () => startPublish(publishTargetIds()));
   on("#cancel-publish", "click", async () => { await call("cancel_publish_cmd"); toast("Cancelling publish…"); });
-  on("#publish-retry", "click", (e) => { const ids = new Set((e.currentTarget as HTMLElement).dataset.failed!.split(",")); doPublishAll(ids, true); });
+  on("#publish-retry", "click", (e) => { const ids = (e.currentTarget as HTMLElement).dataset.failed!.split(",").filter(Boolean); void startPublish(ids); });
   on("[data-fix]", "click", async (e) => {
     const fixId = (e.currentTarget as HTMLElement).dataset.fix!;
     const file = (e.currentTarget as HTMLElement).dataset.fixFile || null;
@@ -1402,27 +1580,108 @@ async function installFileDrop() {
   }
 }
 
-function openModal(kind: string, data?: any) { S.modal = { kind, data }; render(); }
+function openModal(kind: string, data?: any) { if (kind === "add-site") { S.addSiteDiag = null; } S.modal = { kind, data }; render(); }
 function closeModal() { S.modal = null; S.fixPreview = null; render(); }
 
-function targetFromModal(): Target | null {
+function targetKindSummary(t: any): string {
+  const k: any = t.kind ?? {};
+  if (k.kind === "Host") return `${String(k.protocol ?? "").toUpperCase()} · ${k.user ?? ""}@${k.host ?? ""}:${k.port ?? ""} · ${k.remote_path ?? ""}`;
+  if (k.kind === "LocalDirectory") return `Local folder · ${k.path ?? ""}`;
+  if (k.kind === "GitHubPages") return k.strategy === "BuiltSiteBranch" ? `GitHub Pages · ${k.repo ?? ""} · built site → ${k.branch ?? ""}` : `GitHub Pages · ${k.repo ?? ""} · Actions ← ${k.branch ?? ""}`;
+  if (k.kind === "ExternalBuild") return `External build reminder${k.public_url ? " · " + k.public_url : ""}`;
+  return String(k.kind ?? "destination");
+}
+
+function targetRowHtml(t: any): string {
+  const k: any = t.kind ?? {};
+  return `<div class="finding"><div class="body"><div class="title">${esc(t.name || t.id)} ${t.paused ? `<span class="pill">paused</span>` : ""}</div>
+    <div class="small">${esc(targetKindSummary(t))}</div>
+    ${t.last_status ? `<div class="small">${esc(t.last_status)}${t.last_published_at ? " · " + new Date(t.last_published_at).toLocaleString() : ""}</div>` : ""}</div>
+    ${k.kind === "GitHubPages" ? `<button class="btn small" data-prepare-target="${esc(t.id)}">Set Up Pages</button>` : ""}
+    <button class="btn small primary" data-publish-target="${esc(t.id)}">Publish</button>
+    <button class="btn small" data-edit-target="${esc(t.id)}">Edit</button>
+    <button class="btn small" data-toggle-pause="${esc(t.id)}">${t.paused ? "Resume" : "Pause"}</button>
+    <button class="btn small" data-remove-target="${esc(t.id)}">Remove</button></div>`;
+}
+
+function targetFromModal(): any | null {
   const kind = ($("#tgt-kind") as HTMLSelectElement).value;
-  const name = ($("#tgt-name") as HTMLInputElement).value || "production";
-  const id = `t-${Date.now().toString(36)}`;
+  const name = ($("#tgt-name") as HTMLInputElement).value.trim() || "production";
+  const id = S.editingTargetId ?? `t-${Date.now().toString(36)}`;
+  const val = (sel: string) => ($(sel) as HTMLInputElement | null)?.value ?? "";
+  const publicOrNull = (v: string) => (v.trim() ? v.trim() : null);
   if (kind === "host") {
     const protocol = ($("#tgt-proto") as HTMLSelectElement).value;
-    return { id, name, paused: false, kind: { kind: "Host", protocol, host: ($("#tgt-host-name") as HTMLInputElement).value, port: Number(($("#tgt-port") as HTMLInputElement).value), user: ($("#tgt-user") as HTMLInputElement).value, remote_path: ($("#tgt-remote") as HTMLInputElement).value, public_url: ($("#tgt-public") as HTMLInputElement).value || null } };
+    const auth = protocol === "sftp" ? ($("#tgt-auth") as HTMLSelectElement).value : "password";
+    return { id, name, paused: false, kind: {
+      kind: "Host", protocol,
+      host: val("#tgt-host-name").trim(), port: Number(val("#tgt-port")) || (protocol === "ftp" ? 21 : 22),
+      user: val("#tgt-user").trim(), remote_path: val("#tgt-remote").trim(), public_url: publicOrNull(val("#tgt-public")),
+      auth, ssh_key_path: auth === "key" ? publicOrNull(val("#tgt-key")) : null,
+    } };
   }
-  const repo = ($("#gh-repo") as HTMLInputElement).value;
-  return { id, name, paused: false, kind: { kind: "GitHubPages", repo, branch: ($("#gh-branch") as HTMLInputElement).value || "main", strategy: ($("#gh-strategy") as HTMLSelectElement).value, base_url: ($("#gh-baseurl") as HTMLInputElement).value || `https://${repo.split("/")[0]}.github.io/${repo.split("/")[1] === `${repo.split("/")[0]}.github.io` ? "" : repo.split("/")[1] + "/"}` } } as any;
+  if (kind === "local") {
+    return { id, name, paused: false, kind: { kind: "LocalDirectory", path: val("#tgt-local-path").trim(), public_url: publicOrNull(val("#tgt-local-public")) } };
+  }
+  if (kind === "external") {
+    return { id, name, paused: false, kind: { kind: "ExternalBuild", public_url: publicOrNull(val("#tgt-ext-public")) } };
+  }
+  const repo = val("#gh-repo").trim();
+  const strategy = ($("#gh-strategy") as HTMLSelectElement).value;
+  const branch = val("#gh-branch").trim() || (strategy === "BuiltSiteBranch" ? "gh-pages" : "main");
+  const owner = repo.split("/")[0] ?? "";
+  const rname = repo.split("/")[1] ?? "";
+  return { id, name, paused: false, kind: {
+    kind: "GitHubPages", repo, branch, strategy,
+    base_url: val("#gh-baseurl").trim() || `https://${owner}.github.io/${rname === `${owner}.github.io` ? "" : rname + "/"}`,
+  } };
 }
 
 async function addTargetFromModal() {
   const t = targetFromModal();
-  if (!t) return;
-  await call("add_target", { siteId: S.siteId, target: t });
+  if (!t || !S.siteId) return;
+  try {
+    if (S.editingTargetId) {
+      const old = S.targets.find((x) => x.id === S.editingTargetId);
+      t.paused = !!old?.paused;
+      await call("update_target", { siteId: S.siteId, target: t });
+    } else {
+      await call("add_target", { siteId: S.siteId, target: t });
+    }
+    // Credentials go to the site vault (default) or the Keychain when ticked.
+    const useKeychain = !!($("#tgt-keychain") as HTMLInputElement | null)?.checked;
+    const kind = ($("#tgt-kind") as HTMLSelectElement).value;
+    if (kind === "host") {
+      const protocol = ($("#tgt-proto") as HTMLSelectElement).value;
+      const auth = protocol === "sftp" ? ($("#tgt-auth") as HTMLSelectElement).value : "password";
+      const password = auth === "key" ? null : (($("#tgt-pass") as HTMLInputElement | null)?.value || null);
+      const passphrase = auth === "key" ? (($("#tgt-keypass") as HTMLInputElement | null)?.value || null) : null;
+      if (password || passphrase) await call("save_target_credentials", { siteId: S.siteId, targetId: t.id, password, passphrase, useKeychain });
+    }
+  } catch { return; }
   S.targets = await call("get_publish_targets", { siteId: S.siteId });
-  closeModal(); toast("Target added");
+  S.editingTargetId = null;
+  S.modal = null;
+  toast("Destination saved");
+  render();
+}
+
+async function testTargetFromModal() {
+  const t = targetFromModal();
+  if (!t) return;
+  const pw = (($("#tgt-pass") as HTMLInputElement | null)?.value || null);
+  try { toast(await call("test_target_connection", { siteId: S.siteId, target: t, password: pw })); } catch { /* toast already shown */ }
+}
+
+async function toggleTargetPaused(id: string) {
+  if (!S.siteId) return;
+  const t = S.targets.find((x) => x.id === id);
+  if (!t) return;
+  try {
+    await call("update_target", { siteId: S.siteId, target: { ...t, paused: !t.paused } });
+    S.targets = await call("get_publish_targets", { siteId: S.siteId });
+  } catch { /* toast */ }
+  render();
 }
 
 async function loadSectionData() {
@@ -1472,7 +1731,7 @@ function onKey(e: KeyboardEvent) {
   else if (meta && e.shiftKey && e.key.toLowerCase() === "n") { e.preventDefault(); openModal("new-site"); }
   else if (meta && e.key === "r" && !e.shiftKey) { e.preventDefault(); startServer(); }
   else if (meta && e.key === ".") { e.preventDefault(); stopServer(); }
-  else if (meta && e.key === "p") { e.preventDefault(); S.lastPublish = null; openModal("publish"); }
+  else if (meta && e.key === "p") { e.preventDefault(); S.lastPublish = null; S.publishView = null; openModal("publish"); }
   else if (meta && e.altKey && e.key.toLowerCase() === "p") { e.preventDefault(); S.tab = "site"; S.section = "check"; render(); runCheck(true); }
   else if (meta && e.shiftKey && e.key.toLowerCase() === "y") { e.preventDefault(); S.showLog = !S.showLog; if (S.showLog) refreshLogs().then(render); else render(); }
   else if (meta && e.altKey && e.key.toLowerCase() === "i") { e.preventDefault(); S.showInspector = !S.showInspector; render(); }

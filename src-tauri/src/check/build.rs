@@ -23,10 +23,10 @@ pub struct BuildOutcome {
 }
 
 pub fn isolated_output_rel() -> &'static str {
-    ".hugokit/check"
+    ".hugokit/build/check"
 }
 
-/// Build the site into `.hugokit/check`, never touching `public/`.
+/// Build the site into `.hugokit/build/check`, never touching `public/`.
 pub fn build_isolated(site_root: &Path, opts: &BuildOptions) -> Result<BuildOutcome> {
     let hugo = detect_hugo().ok_or(AppError::HugoNotFound)?;
     let _ = ensure_gitignore(site_root);

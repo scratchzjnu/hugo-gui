@@ -41,7 +41,7 @@ pub struct Change {
 }
 
 pub fn manifest_path(site_root: &Path, target_id: &str) -> PathBuf {
-    site_root.join(".hugokit").join(format!("ftp-manifest-{target_id}.json"))
+    crate::domain::paths::site_manifests_dir(site_root).join(format!("{target_id}.json"))
 }
 
 pub fn load_manifest(site_root: &Path, target_id: &str) -> SyncManifest {

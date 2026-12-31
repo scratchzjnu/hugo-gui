@@ -86,7 +86,7 @@ fn check_builds_isolated_and_scores_site() {
     let report = run_check(&site, &BuildOptions::default()).unwrap();
     assert!(report.built, "check should build: {:?}", report.build_errors);
     assert!(report.score.is_some());
-    assert!(site.join(".hugokit/check/index.html").exists());
+    assert!(site.join(".hugokit/build/check/index.html").exists());
     assert!(!site.join("public").exists(), "check must not touch public/");
     assert!(!report.findings.iter().any(|f| f.severity == Severity::Error && f.id == "build"));
 }

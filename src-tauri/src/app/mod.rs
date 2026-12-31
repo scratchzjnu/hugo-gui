@@ -1,5 +1,7 @@
 pub mod commands;
+pub mod credentials;
 pub mod diagnostics;
+pub mod git;
 pub mod platform;
 pub mod qr;
 pub mod reference;
@@ -96,6 +98,15 @@ pub fn run() {
             commands::remove_target,
             commands::test_target_connection,
             commands::publish_target_cmd,
+            commands::git_detect,
+            commands::source_push_status,
+            commands::save_source_push,
+            commands::diagnose_source_push,
+            commands::credential_status,
+            commands::save_target_credentials,
+            commands::plan_publish_cmd,
+            commands::run_publish_cmd,
+            commands::diagnose_site_dir,
             commands::cancel_publish_cmd,
             commands::plan_changes_cmd,
             commands::publish_all_cmd,

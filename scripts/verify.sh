@@ -121,6 +121,49 @@ grep -q 'pagePreviewUrl(urlOf(st), p?.url ?? "/")' "$ROOT/ui/src/main.ts" \
   && ! grep -q 'iframe src="${esc(urlOf(st))}"' "$ROOT/ui/src/main.ts"
 check $? "Split/Preview iframes use the selected page's URL, Preview mode renders one, server root no longer pinned"
 
+step "3h/5 per-site directory layout + encrypted credential vault"   # ADR-0006 / ADR-0007
+# Site settings, credentials, builds, manifests and snapshots live under <site>/.hugokit/;
+# credentials default to an AES-256-GCM vault keyed from the Keychain, per item optionally Keychain.
+grep -q 'site_config_file' "$ROOT/src-tauri/src/app/state.rs" \
+  && grep -q 'migrate_site_storage' "$ROOT/src-tauri/src/app/state.rs" \
+  && grep -q 'AES_256_GCM' "$ROOT/src-tauri/src/app/credentials.rs" \
+  && grep -q 'MASTER_KEY_ACCOUNT: &str = "credkey"' "$ROOT/src-tauri/src/app/credentials.rs" \
+  && grep -q 'site_credentials_file' "$ROOT/src-tauri/src/app/credentials.rs" \
+  && grep -q 'pub fn site_manifests_dir' "$ROOT/src-tauri/src/domain/paths.rs" \
+  && grep -q 'site_snapshots_dir' "$ROOT/src-tauri/src/domain/snapshot.rs" \
+  && grep -q '".hugokit/build/check"' "$ROOT/src-tauri/src/check/build.rs" \
+  && grep -q 'manifests_dir(site_root)' "$ROOT/src-tauri/src/publish/manifest.rs"
+check $? "site data under <site>/.hugokit (site.json, credentials.enc, build/, manifests/, snapshots/) with vault + migration"
+
+step "3i/5 two-axis publish pipeline"   # ADR-0005
+grep -q 'pub struct SourcePushSettings' "$ROOT/src-tauri/src/publish/mod.rs" \
+  && grep -q 'pub fn detect_git' "$ROOT/src-tauri/src/app/git.rs" \
+  && grep -q 'pub fn commit_local' "$ROOT/src-tauri/src/app/git.rs" \
+  && grep -q 'pub fn push_source' "$ROOT/src-tauri/src/app/git.rs" \
+  && grep -q 'pub fn diagnose' "$ROOT/src-tauri/src/app/git.rs" \
+  && grep -q 'pub fn plan_publish_cmd' "$ROOT/src-tauri/src/app/commands.rs" \
+  && grep -q 'pub fn run_publish_cmd' "$ROOT/src-tauri/src/app/commands.rs" \
+  && grep -q 'github::prepare_and_publish_github_pages(root, g, token.as_deref())' "$ROOT/src-tauri/src/app/commands.rs" \
+  && grep -q 'commands::git_detect' "$ROOT/src-tauri/src/app/mod.rs" \
+  && grep -q 'diagnose_source_push' "$ROOT/ui/src/main.ts" \
+  && grep -q 'run_publish_cmd' "$ROOT/ui/src/main.ts" \
+  && grep -q 'plan_publish_cmd' "$ROOT/ui/src/main.ts" \
+  && ! grep -q 'doPublishAll' "$ROOT/ui/src/main.ts"
+check $? "source axis (git detect/commit/push/diagnose) + unified Check→Changes→confirm→run pipeline wired"
+
+step "3j/5 output destinations: local dir, external build reminder, GitHub Pages branch fix"   # ADR-0005 axis two
+grep -q 'LocalDirectory(LocalDirectoryTarget)' "$ROOT/src-tauri/src/publish/mod.rs" \
+  && grep -q 'ExternalBuild(ExternalBuildTarget)' "$ROOT/src-tauri/src/publish/mod.rs" \
+  && grep -q 'pub fn publish' "$ROOT/src-tauri/src/publish/local_dir.rs" \
+  && grep -q 'tgt-local' "$ROOT/ui/src/main.ts" \
+  && grep -q 'tgt-external' "$ROOT/ui/src/main.ts" \
+  && grep -q 'gh-pages' "$ROOT/ui/src/main.ts" \
+  && grep -q 'data-toggle-pause' "$ROOT/ui/src/main.ts" \
+  && grep -q 'data-edit-target' "$ROOT/ui/src/main.ts" \
+  && grep -q 'diagnose_site_dir' "$ROOT/ui/src/main.ts" \
+  && grep -q 'settings-retry-git' "$ROOT/ui/src/main.ts"
+check $? "FTP/SFTP + local directory + external-build reminder + GitHub Pages destinations, pause/edit, git settings, add-site diagnosis"
+
 step "4/5 release build"
 (cd "$ROOT/src-tauri" && cargo build --release 2>&1 | tail -1)
 check $? "cargo build --release"

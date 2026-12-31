@@ -855,7 +855,7 @@ fn latest_mtime(dir: &Path) -> Option<SystemTime> {
 }
 
 fn trend_file(site_root: &Path) -> std::path::PathBuf {
-    site_root.join(".hugokit/build-trend.json")
+    site_root.join(".hugokit/build/trend.json")
 }
 
 fn load_build_trend(site_root: &Path) -> Vec<f64> {

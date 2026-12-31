@@ -17,7 +17,7 @@
 | 前端产物 | `npm run build` | `ui/dist` 生成（JS ≈ 92.9 KB，CSS ≈ 9.8 KB） |
 | 前端单测 | `cd ui && npm test` | 15 passed（`tests/complete.test.mjs` 9：`[[` 页面链接、`{{` 站点短代码/内置短代码/模板片段、短代码参数提示、relref 归一化、接受与光标位；`tests/drop.test.mjs` 3：拖放坐标换算、光标范围换算、按落点插入；`tests/preview.test.mjs` 3：Split/Preview 的 iframe URL 拼接站点 origin 与选中页自身路径、兼容子路径挂载、不同页面得到不同 URL） |
 
-单测分布（2026-12-31 第十二轮补充后，共 152 = 146 passed + 6 ignored）：app 20（platform 5 含 1 ignored / update 5 / urlscheme 5 / reference 2 / diagnostics 1 / qr 2）、check 18（fixes 12 / health 6）、config 6、content 23（frontmatter 4 / media 4 / pages 15 含 op_tests 5；新增 `page_url_follows_hugo_pretty_urls_and_front_matter_overrides`、`scan_pages_records_the_served_url_for_every_page`）、domain 11（paths 2 / site 3 / snapshot 4 / starter 2）、hugo 22（command 4 / detect 3 / install 11 含 2 ignored / log 2 / server 2）、publish 52（cancel 3 / github 35 含 2 ignored / manifest 4 / sftp 8 / tests 2）；另 `tests/live_hosts.rs` 9 个 `#[ignore]` 实机测试（7 个经 run.sh 自动执行通过，1 个真实仓库联测与环境变量运行通过，1 个设备码授权等人工批准）。
+单测分布（2026-12-31 第十三轮补充后，共 161 = 155 passed + 6 ignored；新增 app::git 3、app::credentials 2、publish::local_dir 2、app::commands 2）：app 20（platform 5 含 1 ignored / update 5 / urlscheme 5 / reference 2 / diagnostics 1 / qr 2）、check 18（fixes 12 / health 6）、config 6、content 23（frontmatter 4 / media 4 / pages 15 含 op_tests 5；新增 `page_url_follows_hugo_pretty_urls_and_front_matter_overrides`、`scan_pages_records_the_served_url_for_every_page`）、domain 11（paths 2 / site 3 / snapshot 4 / starter 2）、hugo 22（command 4 / detect 3 / install 11 含 2 ignored / log 2 / server 2）、publish 52（cancel 3 / github 35 含 2 ignored / manifest 4 / sftp 8 / tests 2）；另 `tests/live_hosts.rs` 9 个 `#[ignore]` 实机测试（7 个经 run.sh 自动执行通过，1 个真实仓库联测与环境变量运行通过，1 个设备码授权等人工批准）。
 
 逐条功能对照见 `docs/acceptance/PARITY.md`（F01–F12 每条目 → 代码位置 + 守护测试）。
 
@@ -254,6 +254,21 @@ Stop hook 仍指向「真实账号授权未验」，而用户卡在注册 OAuth 
 **顺手抹掉一个自伤隐患**：`verify.sh` 的冒烟原来直接覆盖并无条件删除用户真实的 `sites.json`/`settings.json`（`rm -f "$SMOKE/sites.json"`）。本轮起改为运行前备份到临时目录、`trap EXIT` 恢复（原本不存在的文件才删除），复验后用户站点注册原样保留。
 
 **计数**：`lib` 146 passed + 6 ignored；前端 node test 15 pass；`scripts/verify.sh` ALL GREEN（新增 1c2 拖拽区守卫、3g 预览随页守卫）；`.app`/`.dmg` 重打（4.1MB）；QUALITY-GATES 新增 L15/L16；issue 32/33。
+
+### 2.13 第十三轮：发布功能改进落地（ADR-0005 两轴模型 / ADR-0006 凭据库 / ADR-0007 站点目录）
+
+按 2026-12-31 共识（issue 34）实施发布功能重构，全部落地并真实验收：
+
+| 方面 | 落地内容 | 证据 |
+| --- | --- | --- |
+| 站点目录 | `<site>/.hugokit/{site.json, credentials.enc, build/, manifests/, snapshots/}`；`AppState` 读写站点 `site.json`，启动幂等迁移旧设置/快照/清单；Check、gh-pages、各目标构建与趋势迁入 `build/`；修复 `list_sites` 锁重入死锁 | `app::state::migrate_site_storage`；真实站点启动后生成 `site.json` 且全局 `settings.json.sites` 清空、快照迁入；155 Rust 单测 |
+| 凭据库 | 默认 `credentials.enc` AES-256-GCM（ring），主密钥 Keychain `credkey`，0600 原子写；逐条可选 Keychain；账号 `host-password-*` / `host-passphrase-*` / `site-token-*` / `site-passphrase-*`；GitHub 全局 token 不变 | `app::credentials` 2 单测（密文不含明文、往返、篡改检测）；L03/AGENTS 同步修订 |
+| 源码轴 | 发布时本地 git 提交（init/clean skip/回退身份）；站点级推送开关（默认关，origin/当前分支预填）；优先级 SSH > PAT > 系统；`git ls-remote` 15s 保存前诊断；站点 PAT 优先用于 GitHub API；Git 检测进 Settings | `app::git` 3 单测；真实临时仓库提交/push 到裸远端 `0480afd`；截图 14/16 |
+| 产物轴 | 新增 LocalDirectory（隔离构建 + 增量 manifest，保留无关文件、失败删除重试、绝对路径与根/父目录/`.hugokit` 校验）与 ExternalBuild（零操作提醒，依赖源推送开启）；Host 新增 auth/ssh_key_path+passphrase；GitHub Pages Built site branch 默认 `gh-pages` 且随策略联动、界面说明 | `publish::local_dir` 2 单测；真实验收本地同步 7 文件；截图 15/16 |
+| 统一流程 | `plan_publish_cmd`（Check + 源码变更 + 各目标产物变更/提醒/错误）/ `run_publish_cmd`（Check 阻断→本地提交→可选源推送→逐目标→状态+通知→结构化结果）；源推送失败中止全部目的地；`Show changes` 生效；Publish Here/All/Try Again 同一路径；目标 Pause/Resume/Edit；结果结构化替换 JSON dump | 真实窗口：计划模态（源码段+产物段）→确认→结果模态（4 条 ✓ 步骤）；截图 15/16 |
+| 添加站点 | Add Site 目录字段 → 输入防抖后台 `diagnose_site_dir`：配置识别、baseURL、主题（可用主题列表）、Hugo、Git、origin、隔离构建冒烟；问题带建议与建议配置参数；不阻断 | `app::commands` 2 单测；真实窗口输入目录后显示 CONFIGURATION CHECK · READY；截图 17 |
+
+**计数**：`lib` 155 passed + 6 ignored（新增 11）；前端 15 passed；`scripts/verify.sh` ALL GREEN（新增 3h/3i/3j 守卫）；截图 14–17；`.app` 重打。
 
 ## 3. 功能清单对照（F01–F12）
 

@@ -76,6 +76,11 @@ fn unified_diff(before: &str, after: &str, path: &str) -> String {
 
 impl SnapshotStore {
     pub fn operations_dir(&self, site_root: &Path) -> PathBuf {
+        crate::domain::paths::site_snapshots_dir(site_root)
+    }
+
+    /// Legacy location (Application Support/snapshots/<hash>) used before ADR-0007.
+    pub fn legacy_operations_dir(site_root: &Path) -> PathBuf {
         snapshots_dir().join(site_id(site_root))
     }
 
